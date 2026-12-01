@@ -146,6 +146,38 @@ docker compose --profile infra up --build -d
 docker compose -f docker-compose.lite.yml up --build -d
 ```
 
+### Доступ по Wi-Fi / локальной сети (телефон, другой ПК)
+
+Приложение и LiveKit слушают `0.0.0.0`, но ссылки на медиа и LiveKit должны
+содержать адрес вашего компьютера в сети. Укажите его IPv4 в `.env`:
+
+```bash
+# Windows: ipconfig → "IPv4-адрес" (например, 192.168.1.50)
+LAN_IP=192.168.1.50
+```
+
+Затем перезапустите стек:
+
+```bash
+docker compose up -d --build
+```
+
+Адреса с других устройств в той же Wi-Fi-сети (подставьте свой IP):
+
+- API / Swagger — `http://192.168.1.50:8080/swagger/index.html`
+- WebSocket — `ws://192.168.1.50:8080/ws?token=<access_token>`
+- LiveKit — `ws://192.168.1.50:7880`
+
+Если устройства не подключаются, разрешите порты в брандмауэре Windows
+(PowerShell от администратора):
+
+```powershell
+netsh advfirewall firewall add rule name="Jeogram API 8080" dir=in action=allow protocol=TCP localport=8080 profile=any
+netsh advfirewall firewall add rule name="Jeogram LiveKit 7880" dir=in action=allow protocol=TCP localport=7880 profile=any
+netsh advfirewall firewall add rule name="Jeogram LiveKit 7881" dir=in action=allow protocol=TCP localport=7881 profile=any
+netsh advfirewall firewall add rule name="Jeogram LiveKit 7882 UDP" dir=in action=allow protocol=UDP localport=7882 profile=any
+```
+
 ### Локальный запуск без Docker
 
 ```bash

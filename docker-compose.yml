@@ -33,7 +33,9 @@ services:
   livekit:
     image: livekit/livekit-server:latest
     container_name: jeogram-livekit
-    command: --dev --bind 0.0.0.0
+    # --node-ip: IP хоста в локальной сети, чтобы ICE-кандидаты были доступны
+    # клиентам с других устройств (телефоны/ноутбуки в той же Wi-Fi).
+    command: --dev --bind 0.0.0.0 --node-ip ${LAN_IP:-127.0.0.1}
     ports:
       - "7880:7880"   # HTTP + WebSocket-сигналинг (/rtc)
       - "7881:7881"   # TCP-сигналинг
@@ -147,7 +149,7 @@ services:
       JWT_ISSUER: jeogram
       MEDIA_UPLOAD_DIR: /data/uploads
       MEDIA_MAX_FILE_SIZE: "26214400"
-      MEDIA_BASE_URL: http://localhost:8080/media
+      MEDIA_BASE_URL: http://${LAN_IP:-localhost}:8080/media
       METRICS_ENABLED: "true"
       METRICS_PATH: /metrics
       PUSH_ENABLED: "false"
@@ -157,7 +159,7 @@ services:
       ADMIN_USER_IDS: "*"
       LIVEKIT_ENABLED: "true"
       LIVEKIT_SERVER_URL: "http://livekit:7880"
-      LIVEKIT_PUBLIC_URL: "ws://localhost:7880"
+      LIVEKIT_PUBLIC_URL: "ws://${LAN_IP:-localhost}:7880"
       LIVEKIT_API_KEY: "devkey"
       LIVEKIT_API_SECRET: "secret"
       LIVEKIT_ROOM_PREFIX: "jeogram_"
