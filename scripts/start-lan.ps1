@@ -1,4 +1,4 @@
-# Starts Jeogram and makes it reachable from other devices on the same Wi-Fi/LAN.
+﻿# Starts Jeogram and makes it reachable from other devices on the same Wi-Fi/LAN.
 #
 # Usage (from the project root):
 #   powershell -ExecutionPolicy Bypass -File scripts/start-lan.ps1

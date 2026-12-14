@@ -126,7 +126,31 @@ Cmd (entry)
   <img src="docs/assets/flow.svg" width="100%" alt="Анимированный быстрый старт: 5 шагов до первого сообщения" />
 </p>
 
-### Docker (полный стек)
+### ▶️ Один клик (Windows): `start.cmd`
+
+Двойной клик по **`start.cmd`** в корне проекта — и всё поднимается само:
+
+1. запускает Docker Desktop, если он выключен;
+2. собирает образ `jeogram-api:latest` (виден в Docker Desktop → Images);
+3. поднимает `jeogram-app`, `jeogram-postgres`, `jeogram-redis`, `jeogram-livekit`;
+4. ждёт, пока API ответит `/health`, и печатает `BASE_URL`, Swagger и WebSocket;
+5. открывает Swagger UI в браузере.
+
+По умолчанию используется облегчённый стек (достаточно ~4 ГБ памяти Docker).
+Другие варианты запуска:
+
+```powershell
+start.cmd -Mode full -Infra   # + Kafka, Prometheus, Grafana, pgAdmin (~6 ГБ)
+start.cmd -Mode full          # docker-compose.yml без infra-профиля
+start.cmd -NoBrowser          # не открывать браузер
+start.cmd -Recreate           # пересоздать контейнеры
+stop.cmd                      # остановить стек (данные сохраняются)
+stop.cmd / docker compose down -v   # остановить и удалить данные
+```
+
+То же самое вручную: `powershell -ExecutionPolicy Bypass -File scripts\start-docker.ps1`.
+
+### Docker (вручную)
 
 ```bash
 cp .env.example .env          # обязательно заполните JWT_ACCESS_SECRET / JWT_REFRESH_SECRET
@@ -140,7 +164,7 @@ Kafka, Prometheus, Grafana и pgAdmin вынесены в профиль `infra`
 docker compose --profile infra up --build -d
 ```
 
-### Docker (облегчённый стек)
+### Docker (облегчённый стек, 4 контейнера)
 
 ```bash
 docker compose -f docker-compose.lite.yml up --build -d
@@ -148,13 +172,34 @@ docker compose -f docker-compose.lite.yml up --build -d
 
 ### Доступ по Wi-Fi / локальной сети (телефон, другой ПК)
 
-Приложение и LiveKit слушают `0.0.0.0`, но ссылки на медиа и LiveKit должны
-содержать адрес вашего компьютера в сети. Укажите его IPv4 в `.env`:
+Сервер по умолчанию слушает `0.0.0.0` — это все интерфейсы (Wi-Fi, Ethernet,
+localhost), поэтому HTTP и WebSocket доступны с телефона. Ссылки на медиа и
+LiveKit при этом должны содержать адрес вашего компьютера в сети. Укажите его
+IPv4 в `.env`:
 
 ```bash
 # Windows: ipconfig → "IPv4-адрес" (например, 192.168.1.50)
 LAN_IP=192.168.1.50
+HTTP_HOST=0.0.0.0
 ```
+
+`HTTP_HOST=localhost` или `127.0.0.1` — сервер будет виден **только** с этого
+компьютера. `LAN_IP` сервер сам подставит в `MEDIA_BASE_URL` и
+`LIVEKIT_PUBLIC_URL`, если там указан `localhost`.
+
+Если вы пишете мобильный клиент и не хотите менять адрес при каждой сборке,
+зафиксируйте **один** адрес сервиса:
+
+```dotenv
+# постоянный IP в Wi-Fi (закрепите его на роутере по MAC)
+PUBLIC_BASE_URL=http://192.168.1.50:8080
+# или публичный домен/туннель
+# PUBLIC_BASE_URL=https://api.example.com
+```
+
+Сервер будет использовать его для ссылок на медиа, Swagger и в баннере.
+Подробно (постоянный IP, имена в LAN, Cloudflare Tunnel, домен + Traefik,
+настройка Android/Flutter) — [NETWORKING.md](NETWORKING.md).
 
 Затем перезапустите стек:
 
@@ -177,6 +222,32 @@ netsh advfirewall firewall add rule name="Jeogram LiveKit 7880" dir=in action=al
 netsh advfirewall firewall add rule name="Jeogram LiveKit 7881" dir=in action=allow protocol=TCP localport=7881 profile=any
 netsh advfirewall firewall add rule name="Jeogram LiveKit 7882 UDP" dir=in action=allow protocol=UDP localport=7882 profile=any
 ```
+
+Для запуска **без Docker** (`go run .`) есть готовый скрипт:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/start-lan-local.ps1
+```
+
+Он определяет IP компьютера, прописывает `LAN_IP` и `HTTP_HOST=0.0.0.0` в
+`.env`, открывает порт 8080 в брандмауэре (если запущен от администратора) и
+запускает `go run .` (или `bin\server.exe` с флагом `-UseBinary`).
+
+Проверьте, что сервер слушает все интерфейсы:
+
+```powershell
+netstat -ano | findstr :8080   # ожидается 0.0.0.0:8080, а не 127.0.0.1:8080
+```
+
+Проверка realtime (HTTP + WebSocket) по адресу в LAN:
+
+```powershell
+go run ./scripts/wsprobe -base http://192.168.1.50:8080
+powershell -ExecutionPolicy Bypass -File scripts/ws-check.ps1 -BaseUrl http://192.168.1.50:8080
+```
+
+Подробно про WebSocket (события, авторизация, проверка по Wi-Fi, диагностика) —
+[WEBSOCKET.md](WEBSOCKET.md).
 
 ### Локальный запуск без Docker
 
@@ -204,6 +275,7 @@ HTTP_PORT=8080 go run .
 - **API спецификация** → [Swagger UI](http://localhost:8080/swagger/index.html)
 - **Postman коллекция** → [Jeogram API.postman_collection.json](postman/Jeogram%20API.postman_collection.json)
 - **Полная документация** → [docs/api/README.md](docs/api/README.md)
+- **Один постоянный адрес сервиса** → [NETWORKING.md](NETWORKING.md)
 
 ### Основные разделы
 

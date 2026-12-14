@@ -1,9 +1,10 @@
-﻿// Проверка всех realtime-событий Jeogram: /ws и /socket.io.
+// Проверка всех realtime-событий Jeogram: /ws и /socket.io.
 package main
 
 import (
 	"bytes"
 	"encoding/json"
+	"flag"
 	"fmt"
 	"io"
 	"net/http"
@@ -15,7 +16,21 @@ import (
 	"github.com/gorilla/websocket"
 )
 
-const base = "http://localhost:8080"
+// base — адрес API. По умолчанию localhost, но можно проверить доступность
+// по Wi-Fi/LAN: go run ./scripts/wsprobe -base http://192.168.1.50:8080
+var base = "http://localhost:8080"
+
+// wsURL превращает http(s)-адрес в ws(s)-адрес с нужным путём.
+func wsURL(path string) string {
+	u := strings.TrimRight(base, "/")
+	switch {
+	case strings.HasPrefix(u, "https://"):
+		u = "wss://" + strings.TrimPrefix(u, "https://")
+	case strings.HasPrefix(u, "http://"):
+		u = "ws://" + strings.TrimPrefix(u, "http://")
+	}
+	return u + path
+}
 
 func post(path string, body interface{}, token string) map[string]interface{} {
 	b, _ := json.Marshal(body)
@@ -81,6 +96,11 @@ func waitEvent(c *websocket.Conn, want string, timeout time.Duration) string {
 }
 
 func main() {
+	flag.StringVar(&base, "base", base, "базовый URL API, например http://192.168.1.50:8080")
+	flag.Parse()
+	base = strings.TrimRight(base, "/")
+	fmt.Println("API:", base)
+
 	tokA, idA := register()
 	tokB, idB := register()
 	fmt.Println("users:", idA, idB)
@@ -98,7 +118,7 @@ func main() {
 	chatID, _ := chat["data"].(map[string]interface{})["id"].(string)
 	fmt.Println("chat:", chatID)
 
-	cA, _, err := websocket.DefaultDialer.Dial("ws://localhost:8080/ws?token="+tokA, nil)
+	cA, _, err := websocket.DefaultDialer.Dial(wsURL("/ws?token="+tokA), nil)
 	if err != nil {
 		fmt.Println("dial A:", err)
 		os.Exit(1)
@@ -150,12 +170,12 @@ func main() {
 	fmt.Println("call.ended:", first(ev))
 
 	// 7) presence (A подключается -> B (контакт A) получает presence)
-	cB, _, err := websocket.DefaultDialer.Dial("ws://localhost:8080/ws?token="+tokB, nil)
+	cB, _, err := websocket.DefaultDialer.Dial(wsURL("/ws?token="+tokB), nil)
 	if err == nil {
 		defer cB.Close()
 		// B отключается и снова подключается, чтобы A увидел presence
 		cB.Close()
-		cB2, _, err2 := websocket.DefaultDialer.Dial("ws://localhost:8080/ws?token="+tokB, nil)
+		cB2, _, err2 := websocket.DefaultDialer.Dial(wsURL("/ws?token="+tokB), nil)
 		if err2 == nil {
 			defer cB2.Close()
 			ev = waitEvent(cA, "presence", 5*time.Second)
@@ -165,7 +185,7 @@ func main() {
 	}
 
 	// 8) Socket.IO: message.new
-	cS, _, err := websocket.DefaultDialer.Dial("ws://localhost:8080/socket.io/?token="+tokA+"&EIO=3&transport=websocket", nil)
+	cS, _, err := websocket.DefaultDialer.Dial(wsURL("/socket.io/?token="+tokA+"&EIO=3&transport=websocket"), nil)
 	if err == nil {
 		defer cS.Close()
 		_ = cS.WriteMessage(websocket.TextMessage, []byte("2"))

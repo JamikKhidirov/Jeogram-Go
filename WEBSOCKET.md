@@ -3,11 +3,105 @@
 Jeogram доставляет события в реальном времени через **raw WebSocket**.
 Это основной транспорт для реалтайм-коммуникации между клиентом и сервером.
 
+> **Коротко:** сервер слушает `0.0.0.0:8080` (все интерфейсы), WebSocket `/ws`
+> работает на том же порту. С телефона подключайтесь к
+> `ws://<IP-компьютера>:8080/ws?token=<access_token>`.
+
+---
+
+## 0. Быстрая проверка по Wi-Fi / LAN (телефон, другой ПК)
+
+WebSocket не требует отдельного порта: он живёт на том же HTTP-сервере
+(`HTTP_HOST:HTTP_PORT`, по умолчанию `0.0.0.0:8080`). Если HTTP доступен с
+телефона, то и `/ws` доступен.
+
+### 1) Узнайте IPv4 компьютера
+
+Windows: `ipconfig` → «IPv4-адрес» активного адаптера (например,
+`192.168.31.15`). Телефон и компьютер должны быть в **одной** Wi-Fi-сети.
+
+### 2) Пропишите адрес в `.env`
+
+```dotenv
+LAN_IP=192.168.31.15
+HTTP_HOST=0.0.0.0
+PUBLIC_BASE_URL=http://192.168.31.15:8080
+```
+
+- `HTTP_HOST=0.0.0.0` — слушать все интерфейсы (Wi-Fi, Ethernet, localhost).
+  `HTTP_HOST=localhost` или `127.0.0.1` — сервер будет виден **только** с этого ПК.
+- `LAN_IP` — чтобы ссылки на медиа и LiveKit не указывали на `localhost`.
+  Сервер сам подставит этот IP в `MEDIA_BASE_URL` и `LIVEKIT_PUBLIC_URL`,
+  если там стоит `localhost`.
+- `PUBLIC_BASE_URL` — один постоянный адрес сервиса (IP, имя или домен).
+  Если задан, Swagger и ссылки в баннере используют его; для HTTPS-домена
+  WebSocket автоматически будет `wss://`. Подробно — [NETWORKING.md](NETWORKING.md).
+
+Всё это (плюс правило брандмауэра) делает скрипт:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/start-lan-local.ps1
+```
+
+### 3) Проверьте, что порт слушается на всех интерфейсах
+
+```powershell
+netstat -ano | findstr :8080
+```
+
+Правильно: `0.0.0.0:8080` или `[::]:8080`.
+Неправильно: `127.0.0.1:8080` — значит, в `.env` стоит `HTTP_HOST=localhost`.
+
+### 4) Разрешите порт в брандмауэре Windows (один раз)
+
+PowerShell от администратора:
+
+```powershell
+netsh advfirewall firewall add rule name="Jeogram API 8080" dir=in action=allow protocol=TCP localport=8080 profile=any
+```
+
+### 5) Адреса с других устройств
+
+Подставьте свой IP:
+
+| Что | Адрес |
+|-----|-------|
+| Swagger UI | `http://192.168.31.15:8080/swagger/index.html` |
+| Health | `http://192.168.31.15:8080/health` |
+| WebSocket | `ws://192.168.31.15:8080/ws?token=<access_token>` |
+| Socket.IO | `ws://192.168.31.15:8080/socket.io/?token=<access_token>&EIO=3&transport=websocket` |
+| WebRTC-сигналинг | `ws://192.168.31.15:8080/calls/ws?token=<access_token>` |
+
+### 6) Готовые проверки
+
+Полный end-to-end тест (создаёт двух пользователей, чат, отправляет сообщение
+и ждёт `message.new`; нужен Go):
+
+```powershell
+go run ./scripts/wsprobe -base http://192.168.31.15:8080
+```
+
+Только подключение к `/ws` и приём событий (Go не нужен, достаточно PowerShell):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/ws-check.ps1 -BaseUrl http://192.168.31.15:8080
+```
+
+Проверка из браузера на телефоне (DevTools → Console):
+
+```js
+const ws = new WebSocket("ws://192.168.31.15:8080/ws?token=" + prompt("access_token"));
+ws.onopen = () => console.log("WS OK:", ws.readyState);
+ws.onmessage = (e) => console.log("EVENT:", e.data);
+ws.onerror = (e) => console.error("WS ERROR:", e);
+```
+
 ---
 
 ## 1. Подключение
 
-**URL:** `ws://localhost:8080/ws` (или `wss://` для HTTPS-продакшена)
+**URL:** `ws://localhost:8080/ws` (локально) или `ws://<IP-компьютера>:8080/ws`
+(с телефона/другого ПК в той же Wi-Fi-сети). Для HTTPS-продакшена — `wss://`.
 
 **Аутентификация:** JWT-токен передаётся либо в заголовке, либо в query-параметре:
 
@@ -77,7 +171,8 @@ ws.on("message", (data) => {
 | `message.deleted_for_all` | Сообщение удалено «для всех» | `{ message_id, chat_id }` |
 | `message.read` | Сообщение прочитано | `{ chat_id, message_id, user_id }` |
 | `message.typing` | Кто-то печатает в чате | `{ chat_id, user_id, typing: true }` |
-| `call.started` | Начат аудио/видео звонок | `{ call_id, chat_id, room_name, type }` |
+| `call.started` | Начат аудио/видео звонок | `{ call_id, chat_id, room_name, type, initiator }` |
+| `call.joined` | Участник присоединился к звонку | `{ call_id, user_id }` |
 | `call.signal` | WebRTC/SDP сигнал звонка | `{ from, type, chat_id, data }` |
 | `call.ended` | Звонок завершён | `{ call_id, chat_id }` |
 | `call.participant_muted` | Участник отключил микрофон/камеру | `{ call_id, user_id, kind, muted }` |
@@ -90,19 +185,48 @@ ws.on("message", (data) => {
 
 ---
 
-## 4. Исходящие события (клиент → сервер)
+## 4. Исходящие сообщения (клиент → сервер)
 
-Клиент может отправлять следующие события:
+**Важно:** `/ws` — односторонний канал «сервер → клиент». Сервер читает
+входящие кадры только для того, чтобы заметить обрыв, и **игнорирует их
+содержимое**. Отправлять JSON в `/ws` (например, `typing`) бессмысленно —
+события не будет.
 
-### Индикатор печати
+Все действия выполняются обычными HTTP-запросами, а результат приходит
+событием в WebSocket:
+
+| Действие | HTTP-запрос | Событие в `/ws` |
+|----------|-------------|-----------------|
+| «Печатает…» | `POST /chats/{chat_id}/typing` | `message.typing` |
+| Отметить прочитанным | `POST /chats/{chat_id}/read` | `message.read` |
+| Отправить сообщение | `POST /messages` | `message.new` |
+| Редактировать сообщение | `PUT /messages/{id}` (см. Swagger) | `message.edited` |
+| Удалить «для всех» | `DELETE /chats/{chat_id}/messages/{id}/admin` | `message.deleted_for_all` |
+| Начать звонок | `POST /calls` или `POST /calls/livekit/start` | `call.started` |
+| Завершить звонок | `POST /calls/{id}/end` | `call.ended` |
+| Сменить статус | `POST /user/status` | `user.status` |
+
+Единственный WebSocket, который **принимает** сообщения от клиента, — это
+`/calls/ws` (WebRTC-сигналинг). Формат кадра:
 
 ```json
-{ "type": "typing", "payload": { "chat_id": "<chat_id>", "typing": true } }
+{
+  "type": "offer",
+  "chat_id": "<chat_id>",
+  "to": "<user_id, необязательно>",
+  "payload": { "sdp": "..." }
+}
 ```
 
-### Подтверждение прочтения сообщений
+Сервер проверит, что отправитель — участник чата, и перешлёт кадр остальным
+участникам как событие `call.signal`:
 
-Делается через HTTP (`POST /chats/{chat_id}/read`), сервер сам рассылает `message.read` через WebSocket.
+```json
+{
+  "type": "call.signal",
+  "payload": { "from": "<user_id>", "type": "offer", "chat_id": "<chat_id>", "data": { "sdp": "..." } }
+}
+```
 
 ---
 
@@ -284,13 +408,61 @@ ws.on("message", (data) => {
 
 ---
 
-## 11. Надёжность
+## 11. Надёжность, таймауты и переподключение
 
-- Сервер шлёт Ping каждые 30 секунд для поддержания соединения
-- При обрыве соединения клиент должен переподключиться с тем же токеном
-- Все события дублируются в базу данных (PostgreSQL) для надежности
-- При отключённом Kafka realtime продолжает работать напрямую через WebSocket-хаб
-- Push-уведомления отправляются асинхронно через Kafka-консьюмер (или напрямую если Kafka отключена)
+### Что делает сервер
+
+- **Проверка токена до upgrade.** Если `token` отсутствует или просрочен,
+  сервер отвечает `HTTP 401` и WebSocket не открывается. В браузере это
+  выглядит как `WebSocket connection failed` — смотрите Network/консоль.
+- **Ping каждые 30 секунд.** Стандартные клиенты (`WebSocket` в браузере,
+  `gorilla/websocket`, `ws` в Node.js, `ClientWebSocket` в .NET) отвечают
+  `Pong` автоматически. Ping помогает обнаружить «мёртвое» соединение:
+  ошибка записи закрывает его, после чего клиент должен переподключиться.
+- **Лимит входящего кадра — 1 МБ.** В `/ws` входящие кадры всё равно
+  игнорируются; лимит нужен только для защиты.
+- **Буфер отправки — 64 сообщения.** Медленный клиент, который не читает
+  сокет, отключается, чтобы не тормозить остальных.
+- **Несколько устройств.** Один пользователь может держать несколько
+  соединений одновременно; события приходят на все.
+- **История не повторяется.** WebSocket доставляет только события «здесь и
+  сейчас». Пропущенные сообщения клиент добирает обычными HTTP-запросами
+  (`GET /chats/{chat_id}/messages`, `GET /notifications`).
+
+### Переподключение на клиенте
+
+Токен тот же, подключайтесь заново с увеличивающейся паузой. Пример:
+
+```js
+let attempt = 0;
+
+function connect() {
+  const ws = new WebSocket(`ws://192.168.31.15:8080/ws?token=${accessToken}`);
+
+  ws.onopen = () => { attempt = 0; console.log("WS connected"); };
+
+  ws.onclose = () => {
+    const delay = Math.min(30000, 1000 * 2 ** attempt++);
+    console.log(`WS closed, reconnect in ${delay} ms`);
+    setTimeout(connect, delay);
+  };
+
+  ws.onmessage = (e) => {
+    const ev = JSON.parse(e.data);
+    // обработать ev.type / ev.payload
+  };
+}
+
+connect();
+```
+
+### Отладка
+
+- Логи сервера: `msg("ws client registered")` при подключении (уровень Debug).
+- `netstat -ano | findstr :8080` — проверка, что порт открыт на `0.0.0.0`.
+- `scripts/wsprobe` и `scripts/ws-check.ps1` — автоматические проверки.
+- Если событий нет, но соединение открыто: проверьте, что действие сделано
+  **по HTTP** (см. раздел 4), и что оба пользователя — участники чата.
 
 ---
 
@@ -319,4 +491,36 @@ ws://{{livekit_host}}/rtc?access_token=<livekit_token>&autoSubscribe=1
 Токен и имя комнаты берутся из `POST /calls/livekit/{id}/join`
 (`token`, `room_name`, `client_url`). В Postman это запросы в папке
 `11. Calls LiveKit` и WebSocket `LiveKit /rtc` в папке `12. Realtime`.
+
+---
+
+## 14. Диагностика: почему не работает с телефона
+
+| Симптом | Причина | Что сделать |
+|---------|---------|-------------|
+| `netstat` показывает `127.0.0.1:8080` | `HTTP_HOST=localhost` / `127.0.0.1` | Поставить `HTTP_HOST=0.0.0.0` в `.env` и перезапустить сервер |
+| На ПК работает, с телефона `ERR_CONNECTION_REFUSED` | Брандмауэр Windows или разные сети | Разрешить порт 8080 (раздел 0), проверить, что Wi-Fi один и тот же |
+| `ERR_CONNECTION_TIMED_OUT` с телефона | Гостевая Wi-Fi-сеть / изоляция клиентов (AP isolation) / VPN | Отключить VPN, использовать домашнюю сеть, проверить настройку роутера |
+| WebSocket `HTTP 401` / `WebSocket connection failed` | Нет токена, истёк `JWT_ACCESS_TTL`, опечатка в параметре | Получить новый `access_token` через `/auth/login`, передать `?token=` или заголовок |
+| `404` на `/ws` | Опечатка в пути или старый бинарник | Проверить `ws://IP:8080/ws?token=...`, пересобрать (`go build ./...`) |
+| Соединение открыто, но события не приходят | `/ws` только принимает события от сервера; действие сделано не по HTTP | Смотреть раздел 4; проверить, что пользователь — участник чата |
+| В браузере с HTTPS-страницы не подключается `ws://` | Mixed content | Использовать `wss://` (reverse proxy/Traefik) или открывать страницу по HTTP |
+| С телефона не открываются картинки/медиа | `MEDIA_BASE_URL` указывает на `localhost` | Задать `LAN_IP`, сервер сам подставит его (или прописать `MEDIA_BASE_URL=http://IP:8080/media`) |
+| Звонки не соединяются с телефона | `LIVEKIT_PUBLIC_URL` указывает на `localhost` | Задать `LAN_IP`; проверить `LIVEKIT_PUBLIC_URL=ws://IP:7880` |
+
+Полезные команды:
+
+```powershell
+# кто слушает порт
+netstat -ano | findstr :8080
+
+# проверить HTTP с телефона/другого ПК (браузер)
+#   http://<IP>:8080/health   -> {"status":"ok"}
+
+# полный тест realtime
+go run ./scripts/wsprobe -base http://<IP>:8080
+
+# только подключение к WebSocket
+powershell -ExecutionPolicy Bypass -File scripts/ws-check.ps1 -BaseUrl http://<IP>:8080
+```
 

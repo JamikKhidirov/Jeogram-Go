@@ -7,12 +7,15 @@ Socket.IO — **альтернативный транспорт** для realtim
 с raw WebSocket (`/ws`) и отдаёт **те же самые события**.
 
 > Отключается флагом `SOCKETIO_ENABLED=false` (по умолчанию включён).
+> Доступ по Wi-Fi/LAN — тот же, что и у `/ws`: `HTTP_HOST=0.0.0.0`, порт 8080,
+> адрес компьютера вместо `localhost`. См. [WEBSOCKET.md](WEBSOCKET.md), раздел 0.
 
 ---
 
 ## 1. Подключение
 
-**URL:** `ws://localhost:8080/socket.io/`
+**URL:** `ws://localhost:8080/socket.io/` (или `ws://<IP-компьютера>:8080/socket.io/`
+с телефона в той же Wi-Fi-сети)
 
 **Аутентификация:** access-токен в query-параметре `token` (или `access_token`):
 

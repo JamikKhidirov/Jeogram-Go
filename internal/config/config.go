@@ -2,8 +2,11 @@ package config
 
 import (
 	"fmt"
+	"net"
+	"net/url"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/joho/godotenv"
@@ -29,6 +32,15 @@ type Config struct {
 	SMTP     SMTPConfig
 	Auth     AuthConfig
 	Webhooks WebhookConfig
+	// LANIP — IPv4-адрес этого компьютера в Wi-Fi/LAN. Если задан, публичные
+	// адреса (медиа, LiveKit) с localhost автоматически переписываются на него,
+	// чтобы телефон/другой ПК в той же сети мог их открыть.
+	LANIP string
+	// PublicBaseURL — один постоянный адрес сервиса для клиентов
+	// (например, https://jeogram.example.com или http://192.168.1.50:8080).
+	// Если задан, он используется в ссылках на медиа, Swagger и в баннере,
+	// поэтому мобильный клиент можно собрать один раз.
+	PublicBaseURL string
 }
 
 // SocketIOConfig holds Socket.IO transport settings (realtime alternative to
@@ -276,12 +288,107 @@ func Load() (*Config, error) {
 			URLs:    getEnvSlice("WEBHOOK_URLS", nil),
 			Timeout: getEnvDuration("WEBHOOK_TIMEOUT", 5*time.Second),
 		},
+		LANIP:         strings.TrimSpace(getEnv("LAN_IP", "")),
+		PublicBaseURL: strings.TrimRight(strings.TrimSpace(getEnv("PUBLIC_BASE_URL", "")), "/"),
 	}
+
+	// Если задан LAN_IP — подставляем его в публичные URL вместо localhost,
+	// иначе с телефона не откроются загруженные картинки и LiveKit.
+	cfg.ApplyLAN(cfg.LANIP)
+	// PUBLIC_BASE_URL — канонический адрес сервиса (домен или постоянный IP).
+	cfg.ApplyPublicBaseURL()
 
 	if cfg.App.Env == "production" && (cfg.JWT.AccessSecret == "change-me-access" || cfg.JWT.RefreshSecret == "change-me-refresh") {
 		return nil, fmt.Errorf("jwt secrets must be set in production")
 	}
 	return cfg, nil
+}
+
+// ApplyLAN запоминает IP локальной сети и переписывает публичные адреса
+// (MEDIA_BASE_URL, LIVEKIT_PUBLIC_URL), если они указывают на localhost.
+// Пустой ip игнорируется.
+func (c *Config) ApplyLAN(ip string) {
+	ip = strings.TrimSpace(ip)
+	if ip == "" {
+		return
+	}
+	c.LANIP = ip
+	c.Media.BaseURL = replaceHost(c.Media.BaseURL, ip)
+	c.LiveKit.PublicURL = replaceHost(c.LiveKit.PublicURL, ip)
+}
+
+// ApplyPublicBaseURL фиксирует один публичный адрес сервиса. Если он задан:
+//   - MEDIA_BASE_URL становится <PUBLIC_BASE_URL>/media;
+//   - Swagger и баннер используют этот адрес;
+//   - клиенту достаточно одного BASE_URL, не зависящего от текущего IP.
+func (c *Config) ApplyPublicBaseURL() {
+	raw := strings.TrimRight(strings.TrimSpace(c.PublicBaseURL), "/")
+	if raw == "" {
+		return
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
+		return
+	}
+	c.PublicBaseURL = raw
+	c.Media.BaseURL = raw + "/media"
+}
+
+// PublicBase возвращает канонический адрес сервиса:
+// PUBLIC_BASE_URL, иначе http://<LAN_IP|localhost>:<HTTP_PORT>.
+func (c *Config) PublicBase() string {
+	if c.PublicBaseURL != "" {
+		return c.PublicBaseURL
+	}
+	host := c.LANIP
+	if host == "" {
+		host = "localhost"
+	}
+	return fmt.Sprintf("http://%s:%d", host, c.HTTP.Port)
+}
+
+// PublicAddress возвращает схему и host[:port] для ссылок и Swagger.
+func (c *Config) PublicAddress() (scheme, host string) {
+	if c.PublicBaseURL != "" {
+		if u, err := url.Parse(c.PublicBaseURL); err == nil && u.Host != "" {
+			return u.Scheme, u.Host
+		}
+	}
+	host = c.LANIP
+	if host == "" {
+		host = "localhost"
+	}
+	return "http", net.JoinHostPort(host, strconv.Itoa(c.HTTP.Port))
+}
+
+// IsLoopbackBind сообщает, что HTTP-сервер слушает только этот компьютер.
+// В этом режиме он недоступен с телефона/другого ПК по Wi-Fi.
+func (c *Config) IsLoopbackBind() bool {
+	switch strings.TrimSpace(c.HTTP.Host) {
+	case "localhost", "127.0.0.1", "::1", "[::1]":
+		return true
+	}
+	return false
+}
+
+// replaceHost заменяет localhost/127.0.0.1 в URL на указанный хост,
+// сохраняя порт и схему.
+func replaceHost(raw, host string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return raw
+	}
+	switch u.Hostname() {
+	case "localhost", "127.0.0.1", "::1":
+	default:
+		return raw
+	}
+	if port := u.Port(); port != "" {
+		u.Host = net.JoinHostPort(host, port)
+	} else {
+		u.Host = host
+	}
+	return u.String()
 }
 
 func getEnv(key, def string) string {

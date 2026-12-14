@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
-	"strconv"
+	"strings"
 	"syscall"
 
 	"github.com/jeogram/messenger/docs"
@@ -14,6 +14,7 @@ import (
 	"github.com/jeogram/messenger/internal/pkg/database"
 	"github.com/jeogram/messenger/internal/pkg/events"
 	"github.com/jeogram/messenger/internal/pkg/logger"
+	"github.com/jeogram/messenger/internal/pkg/netutil"
 	"github.com/jeogram/messenger/internal/pkg/ws"
 	appserver "github.com/jeogram/messenger/internal/server"
 	"github.com/rs/zerolog/log"
@@ -48,6 +49,25 @@ func main() {
 		panic(err)
 	}
 	log.Logger = logger.New(cfg.App.Env, cfg.App.Version)
+
+	// Определяем адрес в Wi-Fi/LAN, если он не указан в .env. Это нужно для
+	// ссылок на медиа и LiveKit: с телефона localhost указывает на сам телефон.
+	if cfg.LANIP == "" && !netutil.InContainer() {
+		cfg.ApplyLAN(netutil.PrimaryIPv4())
+	}
+
+	// Предупреждаем, если сервер по ошибке привязан только к loopback.
+	if cfg.IsLoopbackBind() {
+		log.Warn().
+			Str("HTTP_HOST", cfg.HTTP.Host).
+			Msg("сервер слушает только localhost — с телефона по Wi-Fi он будет недоступен; установите HTTP_HOST=0.0.0.0")
+	}
+
+	// Swagger UI: подставляем публичный адрес (PUBLIC_BASE_URL или LAN-IP),
+	// чтобы «Try it out» работал с телефона.
+	swaggerScheme, swaggerHost := cfg.PublicAddress()
+	docs.SwaggerInfo.Host = swaggerHost
+	docs.SwaggerInfo.Schemes = []string{swaggerScheme}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -108,29 +128,90 @@ func main() {
 
 // printBanner выводит в терминал приветствие с готовыми ссылками на сервисы.
 func printBanner(cfg *config.Config) {
-	host := cfg.HTTP.Host
-	if host == "0.0.0.0" || host == "" {
-		host = "localhost"
-	}
-	base := fmt.Sprintf("http://%s:%d", host, cfg.HTTP.Port)
+	port := cfg.HTTP.Port
 	line := "------------------------------------------------------------"
-	links := [][2]string{
-		{"API", base + "/"},
-		{"Swagger UI", base + "/swagger/index.html"},
-		{"Health", base + "/health"},
-		{"Metrics (Prometheus)", base + "/metrics"},
-		{"WebSocket (realtime)", "ws://" + host + ":" + strconv.Itoa(cfg.HTTP.Port) + "/ws"},
+	publicBase := cfg.PublicBase()
+
+	// Список адресов: localhost + все IPv4 интерфейсов (Wi-Fi/LAN).
+	// Внутри контейнера интерфейсы — это сеть Docker (172.x), телефону они
+	// недоступны, поэтому показываем настроенный LAN_IP хоста.
+	inContainer := netutil.InContainer()
+	hosts := []string{"localhost"}
+	if inContainer {
+		if cfg.LANIP != "" {
+			hosts = append(hosts, cfg.LANIP)
+		}
+	} else {
+		for _, ip := range netutil.LocalIPv4s() {
+			if ip != "localhost" {
+				hosts = append(hosts, ip)
+			}
+		}
 	}
-	if cfg.LiveKit.Enabled {
-		links = append(links, [2]string{"LiveKit calls", base + "/calls/livekit/start"})
-	}
+
 	fmt.Fprintln(os.Stdout, line)
 	fmt.Fprintln(os.Stdout, "  Jeogram Messenger API — сервер запущен")
 	fmt.Fprintln(os.Stdout, line)
-	for _, l := range links {
-		fmt.Fprintf(os.Stdout, "  %-22s %s\n", l[0]+":", l[1])
+	fmt.Fprintf(os.Stdout, "  Слушает:            %s:%d\n", cfg.HTTP.Host, port)
+	if cfg.IsLoopbackBind() {
+		fmt.Fprintln(os.Stdout, "  ВНИМАНИЕ: только localhost. Для Wi-Fi поставьте HTTP_HOST=0.0.0.0")
+	}
+	if inContainer && cfg.PublicBaseURL == "" && cfg.LANIP == "" {
+		fmt.Fprintln(os.Stdout, "  ВНИМАНИЕ: контейнер без LAN_IP/PUBLIC_BASE_URL — задайте их в .env,")
+		fmt.Fprintln(os.Stdout, "            иначе ссылки на медиа будут указывать на localhost.")
+	}
+	fmt.Fprintln(os.Stdout, line)
+	if cfg.PublicBaseURL != "" {
+		fmt.Fprintln(os.Stdout, "  ПУБЛИЧНЫЙ АДРЕС (его использует мобильный клиент):")
+		fmt.Fprintf(os.Stdout, "    BASE_URL:       %s\n", publicBase)
+		fmt.Fprintf(os.Stdout, "    Swagger:        %s/swagger/index.html\n", publicBase)
+		fmt.Fprintf(os.Stdout, "    WebSocket:      %s\n", wsBase(publicBase)+"/ws?token=<access_token>")
+		fmt.Fprintf(os.Stdout, "    Socket.IO:      %s\n", wsBase(publicBase)+"/socket.io/?token=<access_token>&EIO=3&transport=websocket")
+		if cfg.LiveKit.Enabled {
+			fmt.Fprintf(os.Stdout, "    LiveKit:        %s\n", cfg.LiveKit.PublicURL)
+		}
+		fmt.Fprintln(os.Stdout, line)
+	}
+	primary := netutil.PrimaryIPv4()
+	for _, host := range hosts {
+		base := fmt.Sprintf("http://%s:%d", host, port)
+		label := "локально"
+		if host != "localhost" {
+			switch {
+			case inContainer && host == cfg.LANIP:
+				label = "Wi-Fi/LAN (адрес хоста)"
+			case host == primary:
+				label = "Wi-Fi/LAN (основной)"
+			default:
+				label = "Wi-Fi/LAN (другой адаптер)"
+			}
+		}
+		fmt.Fprintf(os.Stdout, "  [%s] %s\n", label, host)
+		fmt.Fprintf(os.Stdout, "    API / Swagger:  %s/swagger/index.html\n", base)
+		fmt.Fprintf(os.Stdout, "    Health:         %s/health\n", base)
+		fmt.Fprintf(os.Stdout, "    WebSocket:      ws://%s:%d/ws?token=<access_token>\n", host, port)
+		fmt.Fprintf(os.Stdout, "    Socket.IO:      ws://%s:%d/socket.io/?token=<access_token>&EIO=3&transport=websocket\n", host, port)
+		if cfg.LiveKit.Enabled {
+			fmt.Fprintf(os.Stdout, "    LiveKit:        %s\n", cfg.LiveKit.PublicURL)
+		}
+		fmt.Fprintln(os.Stdout, "")
+	}
+	if cfg.Media.BaseURL != "" {
+		fmt.Fprintf(os.Stdout, "  MEDIA_BASE_URL:     %s\n", cfg.Media.BaseURL)
 	}
 	fmt.Fprintln(os.Stdout, line)
 	fmt.Fprintln(os.Stdout, "  Открой Swagger UI в браузере, чтобы увидеть все эндпоинты.")
+	fmt.Fprintf(os.Stdout, "  Проверка realtime:  go run ./scripts/wsprobe -base %s\n", publicBase)
 	fmt.Fprintln(os.Stdout, line)
+}
+
+// wsBase превращает http(s)-адрес в ws(s)-адрес.
+func wsBase(base string) string {
+	switch {
+	case strings.HasPrefix(base, "https://"):
+		return "wss://" + strings.TrimPrefix(base, "https://")
+	case strings.HasPrefix(base, "http://"):
+		return "ws://" + strings.TrimPrefix(base, "http://")
+	}
+	return base
 }

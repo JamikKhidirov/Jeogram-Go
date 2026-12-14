@@ -3,7 +3,14 @@
 </p>
 # Развёртывание (Docker)
 
-Полный стек описан в `docker-compose.yml`. Быстрый старт:
+Полный стек описан в `docker-compose.yml`. На Windows проще всего один клик:
+
+```powershell
+start.cmd            # сборка образа + запуск + проверка /health + Swagger
+stop.cmd             # остановить (данные сохраняются)
+```
+
+Вручную:
 
 ```bash
 docker compose up -d --build

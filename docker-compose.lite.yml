@@ -53,6 +53,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+    image: jeogram-api:latest
     container_name: jeogram-app
     depends_on:
       postgres:
@@ -62,12 +63,16 @@ services:
       livekit:
         condition: service_started
     ports:
-      - "8080:8080"
+      - "${APP_PORT:-8080}:8080"
     environment:
       APP_ENV: production
       APP_VERSION: "1.0.0"
       HTTP_HOST: "0.0.0.0"
       HTTP_PORT: "8080"
+      # IP хоста в Wi-Fi/LAN (нужен для медиа и LiveKit внутри контейнера).
+      LAN_IP: "${LAN_IP:-}"
+      # Один постоянный адрес сервиса для мобильного клиента.
+      PUBLIC_BASE_URL: "${PUBLIC_BASE_URL:-}"
       DB_DRIVER: postgres
       POSTGRES_HOST: postgres
       POSTGRES_PORT: "5432"
@@ -102,6 +107,19 @@ services:
       SOCKETIO_ENABLED: "true"
     volumes:
       - uploads-data:/data/uploads
+
+  # Постоянный публичный адрес через Cloudflare Tunnel (профиль `tunnel`).
+  # Public Hostname в Cloudflare: ваш.домен → http://app:8080
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    container_name: jeogram-cloudflared
+    profiles: ["tunnel"]
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:-}
+    depends_on:
+      - app
+    restart: unless-stopped
 
 volumes:
   postgres-data:

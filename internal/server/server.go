@@ -362,6 +362,13 @@ func (s *Server) authenticateSocketIO(token string) (string, error) {
 // Run starts the HTTP server and blocks until the context is cancelled.
 func (s *Server) Run(ctx context.Context) error {
 	addr := fmt.Sprintf("%s:%d", s.cfg.HTTP.Host, s.cfg.HTTP.Port)
+	// 0.0.0.0 (или пустой host) = все интерфейсы: Wi-Fi, Ethernet, localhost.
+	// Именно так сервер становится доступен с телефона в той же сети.
+	log.Info().
+		Str("addr", addr).
+		Bool("all_interfaces", s.cfg.HTTP.Host == "0.0.0.0" || s.cfg.HTTP.Host == "").
+		Str("lan_ip", s.cfg.LANIP).
+		Msg("HTTP-сервер слушает")
 	srv := &http.Server{
 		Addr:         addr,
 		Handler:      s.Router(),
