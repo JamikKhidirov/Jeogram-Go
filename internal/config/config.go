@@ -58,6 +58,9 @@ type SMTPConfig struct {
 	User     string
 	Password string
 	From     string
+	// SSL включает implicit TLS (обычно порт 465). Для порта 587 используется
+	// STARTTLS автоматически, если сервер его поддерживает.
+	SSL bool
 }
 
 // AuthConfig holds authentication behaviour (email verification, OTP, etc.).
@@ -277,11 +280,12 @@ func Load() (*Config, error) {
 		},
 		SMTP: SMTPConfig{
 			Enabled:  getEnvBool("SMTP_ENABLED", false),
-			Host:     getEnv("SMTP_HOST", "localhost"),
+			Host:     getEnv("SMTP_HOST", "smtp.gmail.com"),
 			Port:     getEnvInt("SMTP_PORT", 587),
 			User:     getEnv("SMTP_USER", ""),
 			Password: getEnv("SMTP_PASSWORD", ""),
-			From:     getEnv("SMTP_FROM", "no-reply@jeogram.local"),
+			From:     getEnv("SMTP_FROM", ""),
+			SSL:      getEnvBool("SMTP_SSL", false),
 		},
 		Auth: AuthConfig{
 			RequireEmailVerified: getEnvBool("AUTH_REQUIRE_EMAIL_VERIFIED", false),
@@ -294,6 +298,20 @@ func Load() (*Config, error) {
 		},
 		LANIP:         strings.TrimSpace(getEnv("LAN_IP", "")),
 		PublicBaseURL: strings.TrimRight(strings.TrimSpace(getEnv("PUBLIC_BASE_URL", "")), "/"),
+	}
+
+	// SMTP_FROM по умолчанию = SMTP_USER (для Gmail адрес отправителя должен
+	// совпадать с аккаунтом). Gmail-пароли приложений часто копируют с пробелами
+	// вида «xxxx xxxx xxxx xxxx» — убираем пробелы.
+	if cfg.SMTP.From == "" {
+		if cfg.SMTP.User != "" {
+			cfg.SMTP.From = cfg.SMTP.User
+		} else {
+			cfg.SMTP.From = "no-reply@jeogram.local"
+		}
+	}
+	if strings.Contains(strings.ToLower(cfg.SMTP.Host), "gmail.com") {
+		cfg.SMTP.Password = strings.ReplaceAll(cfg.SMTP.Password, " ", "")
 	}
 
 	// Если задан LAN_IP — подставляем его в публичные URL вместо localhost,

@@ -1,10 +1,10 @@
 <p align="center">
-  <img src="docs/assets/hdr-realtime.svg" width="100%" alt="Каталог эндпоинтов"/>
+  <img src="../assets/hdr-realtime.svg" width="100%" alt="Каталог эндпоинтов"/>
 </p>
 # Каталог эндпоинтов Jeogram Messenger
 
 Актуальный каталог: **147 путей / 203 HTTP-операций** (+ WebSocket-маршруты и исходящие webhook-события).
-Источник истины — [Swagger](docs/swagger.json) (`/swagger/index.html`) и [docs/api/README.md](docs/api/README.md).
+Источник истины — [Swagger](../swagger.json) (`/swagger/index.html`) и [docs/api/README.md](../api/README.md).
 
 Все HTTP-эндпоинты, кроме публичных (`/health`, `/ready`, `/metrics`, `/swagger/*`, `/auth/register`,
 `/auth/login`, `/auth/refresh`, `/auth/forgot-password`, `/auth/reset-password`, `/auth/request-otp`,
@@ -324,4 +324,4 @@
 | `message.created` | Отправка сообщения | `{chat_id, message_id, sender_id, type}` |
 | `call.started` | Начат звонок | `{call_id, chat_id, initiator_id, mode}` |
 
-Подробнее: [docs/api/webhooks.md](docs/api/webhooks.md).
+Подробнее: [docs/api/webhooks.md](../api/webhooks.md).

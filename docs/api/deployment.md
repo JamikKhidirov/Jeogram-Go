@@ -60,7 +60,7 @@ PUBLIC_BASE_URL=http://192.168.31.15:8080
   Socket.IO адреса.
 
 Подробно (постоянный IP, DNS роутера, Cloudflare Tunnel, HTTPS, Android/iOS) —
-[NETWORKING.md](../../NETWORKING.md). Для Android в release-сборке `http://` требует
+[NETWORKING.md](../guides/NETWORKING.md). Для Android в release-сборке `http://` требует
 `usesCleartextTraffic` или network security config; для публичного доступа используйте
 HTTPS-домен.
 

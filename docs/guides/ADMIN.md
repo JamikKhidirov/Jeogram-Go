@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/assets/hdr-admin.svg" width="100%" alt="Админка и телеметрия"/>
+  <img src="../assets/hdr-admin.svg" width="100%" alt="Админка и телеметрия"/>
 </p>
 # Админка и телеметрия устройств (Android / iOS)
 
@@ -96,4 +96,4 @@ curl http://localhost:8080/admin/stats -H "Authorization: Bearer <admin_token>"
 `call.joined`, `call.signal`, `call.participant_muted`, `call.ended`,
 `notification`, `presence`, `user.status`, `admin.broadcast`, `auth.code_sent`,
 `profile.updated`. Полные payload: [WEBSOCKET.md](WEBSOCKET.md),
-[docs/api/realtime.md](docs/api/realtime.md).
+[docs/api/realtime.md](../api/realtime.md).

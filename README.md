@@ -199,7 +199,7 @@ PUBLIC_BASE_URL=http://192.168.1.50:8080
 
 Сервер будет использовать его для ссылок на медиа, Swagger и в баннере.
 Подробно (постоянный IP, имена в LAN, Cloudflare Tunnel, домен + Traefik,
-настройка Android/Flutter) — [NETWORKING.md](NETWORKING.md).
+настройка Android/Flutter) — [NETWORKING.md](docs/guides/NETWORKING.md).
 
 Затем перезапустите стек:
 
@@ -247,7 +247,7 @@ powershell -ExecutionPolicy Bypass -File scripts/ws-check.ps1 -BaseUrl http://19
 ```
 
 Подробно про WebSocket (события, авторизация, проверка по Wi-Fi, диагностика) —
-[WEBSOCKET.md](WEBSOCKET.md).
+[WEBSOCKET.md](docs/guides/WEBSOCKET.md).
 
 ### Локальный запуск без Docker
 
@@ -275,9 +275,10 @@ HTTP_PORT=8080 go run .
 - **API спецификация** → [Swagger UI](http://localhost:8080/swagger/index.html) · [swagger.json](docs/swagger.json)
 - **Postman коллекция** → [Jeogram API.postman_collection.json](postman/Jeogram%20API.postman_collection.json)
 - **Полная документация** → [docs/api/README.md](docs/api/README.md)
-- **Каталог всех эндпоинтов** → [ENDPOINTS.md](ENDPOINTS.md)
-- **WebSocket события** → [WEBSOCKET.md](WEBSOCKET.md) · [SOCKETIO.md](SOCKETIO.md)
-- **Один постоянный адрес сервиса** → [NETWORKING.md](NETWORKING.md)
+- **Отправка кодов на email (Gmail SMTP)** → [EMAIL.md](docs/guides/EMAIL.md)
+- **Каталог всех эндпоинтов** → [ENDPOINTS.md](docs/guides/ENDPOINTS.md)
+- **WebSocket события** → [WEBSOCKET.md](docs/guides/WEBSOCKET.md) · [SOCKETIO.md](docs/guides/SOCKETIO.md)
+- **Один постоянный адрес сервиса** → [NETWORKING.md](docs/guides/NETWORKING.md)
 
 ### Основные разделы
 

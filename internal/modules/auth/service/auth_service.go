@@ -19,6 +19,7 @@ import (
 	"github.com/jeogram/messenger/internal/pkg/webhook"
 	"github.com/jeogram/messenger/internal/pkg/ws"
 	"github.com/pquerna/otp/totp"
+	"github.com/rs/zerolog/log"
 )
 
 // ErrInvalidCredentials is returned when login fails.
@@ -148,7 +149,10 @@ func (s *AuthService) sendVerification(ctx context.Context, u *domain.User, purp
 		ExpiresAt: time.Now().Add(s.authCfg.CodeTTL),
 	}
 	_ = s.vrfRepo.Create(ctx, vc)
-	_ = s.mailer.SendCode(ctx, u.Email, code, string(purpose))
+	if err := s.mailer.SendCode(ctx, u.Email, code, string(purpose)); err != nil {
+		log.Error().Err(err).Str("to", u.Email).Str("purpose", string(purpose)).
+			Msg("не удалось отправить код подтверждения на email")
+	}
 	s.notifyCodeSent(u.ID, u.Email, string(purpose))
 }
 
@@ -289,7 +293,9 @@ func (s *AuthService) ForgotPassword(ctx context.Context, email string) error {
 		ExpiresAt: time.Now().Add(s.authCfg.CodeTTL),
 	}
 	_ = s.vrfRepo.Create(ctx, vc)
-	_ = s.mailer.SendCode(ctx, u.Email, code, "сброс пароля")
+	if err := s.mailer.SendCode(ctx, u.Email, code, "сброс пароля"); err != nil {
+		log.Error().Err(err).Str("to", u.Email).Msg("не удалось отправить код сброса пароля")
+	}
 	return nil
 }
 
@@ -426,9 +432,13 @@ func (s *AuthService) RequestEmailChange(ctx context.Context, userID, newEmail s
 	if err := s.vrfRepo.Create(ctx, vc); err != nil {
 		return err
 	}
-	_ = s.mailer.SendCode(ctx, newEmail, code, "подтверждение смены email")
+	if err := s.mailer.SendCode(ctx, newEmail, code, "подтверждение смены email"); err != nil {
+		log.Error().Err(err).Str("to", newEmail).Msg("не удалось отправить код смены email")
+	}
 	if u.Email != "" {
-		_ = s.mailer.Send(ctx, u.Email, "Смена email", "На ваш аккаунт запрошена смена email на "+newEmail)
+		if err := s.mailer.Send(ctx, u.Email, "Смена email", "На ваш аккаунт запрошена смена email на "+newEmail); err != nil {
+			log.Error().Err(err).Str("to", u.Email).Msg("не удалось отправить уведомление о смене email")
+		}
 	}
 	return nil
 }
@@ -476,7 +486,9 @@ func (s *AuthService) RequestPhoneChange(ctx context.Context, userID, newPhone s
 	if err := s.vrfRepo.Create(ctx, vc); err != nil {
 		return err
 	}
-	_ = s.mailer.SendCode(ctx, target, code, "подтверждение смены телефона")
+	if err := s.mailer.SendCode(ctx, target, code, "подтверждение смены телефона"); err != nil {
+		log.Error().Err(err).Str("to", target).Msg("не удалось отправить код смены телефона")
+	}
 	return nil
 }
 

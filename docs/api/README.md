@@ -23,9 +23,9 @@
 - [Webhook-уведомления](webhooks.md)
 - [Развёртывание (Docker)](deployment.md)
 
-Также: [WEBSOCKET.md](../../WEBSOCKET.md) (все события и payload),
-[ENDPOINTS.md](../../ENDPOINTS.md) (полный каталог маршрутов),
-[NETWORKING.md](../../NETWORKING.md) (один постоянный адрес для мобильного клиента).
+Также: [WEBSOCKET.md](../guides/WEBSOCKET.md) (все события и payload),
+[ENDPOINTS.md](../guides/ENDPOINTS.md) (полный каталог маршрутов),
+[NETWORKING.md](../guides/NETWORKING.md) (один постоянный адрес для мобильного клиента).
 
 ## Базовый URL
 

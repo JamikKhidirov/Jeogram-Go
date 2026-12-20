@@ -18,9 +18,11 @@
 }
 ```
 
-После успешной регистрации на email (или в лог сервера, если SMTP не настроен)
-отправляется 6-значный код подтверждения. Токены выдаются сразу, но если включён
-флаг `AUTH_REQUIRE_EMAIL_VERIFIED=true` — вход будет запрещён до подтверждения.
+После успешной регистрации на email отправляется 6-значный код подтверждения
+(через SMTP; если `SMTP_ENABLED=false` — в лог сервера). Токены выдаются сразу,
+но если включён флаг `AUTH_REQUIRE_EMAIL_VERIFIED=true` — вход будет запрещён до
+подтверждения. Пошаговая настройка Gmail (2FA → App Password → `.env`) —
+в [EMAIL.md](../guides/EMAIL.md).
 
 Ответ:
 
@@ -155,5 +157,13 @@ curl -X POST http://localhost:8080/auth/2fa/verify \
 | `AUTH_REQUIRE_EMAIL_VERIFIED` | `false` | требовать подтверждение email для входа |
 | `AUTH_OTP_LENGTH` | `6` | длина OTP/кода |
 | `AUTH_CODE_TTL` | `10m` | время жизни кода |
-| `SMTP_ENABLED` | `false` | включить отправку email через SMTP |
-| `SMTP_HOST` / `SMTP_PORT` / `SMTP_USER` / `SMTP_PASSWORD` / `SMTP_FROM` | localhost / 587 / "" / "" / no-reply@jeogram.local | параметры SMTP |
+| `SMTP_ENABLED` | `false` | включить отправку email через SMTP (`false` — код в лог) |
+| `SMTP_HOST` | `smtp.gmail.com` | SMTP-сервер (Gmail: `smtp.gmail.com`, Яндекс: `smtp.yandex.ru`, Mail.ru: `smtp.mail.ru`) |
+| `SMTP_PORT` | `587` | порт: `587` — STARTTLS, `465` — implicit TLS |
+| `SMTP_SSL` | `false` | `true` — implicit TLS (порт 465); `false` — STARTTLS на 587 |
+| `SMTP_USER` | `""` | логин SMTP (для Gmail — полный адрес аккаунта) |
+| `SMTP_PASSWORD` | `""` | пароль приложения (для Gmail — 16-значный App Password) |
+| `SMTP_FROM` | `SMTP_USER` | адрес отправителя (для Gmail должен совпадать с `SMTP_USER`) |
+
+Подробная инструкция по Gmail, dev-режим и типичные ошибки SMTP —
+в [EMAIL.md](../guides/EMAIL.md).

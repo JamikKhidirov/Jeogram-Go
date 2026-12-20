@@ -25,18 +25,19 @@
 | Раздел | Файл | О чём |
 | --- | --- | --- |
 | 🔐 Аутентификация и доступ | [api/auth.md](api/auth.md) | register/login, OTP, 2FA, смена учётных данных, сессии |
+| 📧 Email-коды (Gmail SMTP) | [guides/EMAIL.md](guides/EMAIL.md) | отправка кода подтверждения на почту, dev-режим, настройка Gmail App Password |
 | 👤 Пользователи и контакты | [api/users.md](api/users.md) | публичный профиль, аватар, `bio`, настройки (`online_visible`), контакты, присутствие, GDPR-экспорт |
 | 💬 Чаты | [api/chats.md](api/chats.md) | приватные/групповые, описание, инвайты/вступление, участники, роли и передача владельца, аватар, архив/pin/mute, read receipts, E2EE |
 | ✉️ Сообщения и медиа | [api/messages.md](api/messages.md) | отправка, GIF/стикеры, ответы, реакции, read receipts, поиск, пересылка, загрузка файлов, поиск GIF (Tenor) |
-| 📡 Realtime | [api/realtime.md](api/realtime.md) · [../WEBSOCKET.md](../WEBSOCKET.md) · [../SOCKETIO.md](../SOCKETIO.md) | raw WebSocket `/ws`, Socket.IO, полный список событий |
+| 📡 Realtime | [api/realtime.md](api/realtime.md) · [guides/WEBSOCKET.md](guides/WEBSOCKET.md) · [guides/SOCKETIO.md](guides/SOCKETIO.md) | raw WebSocket `/ws`, Socket.IO, полный список событий |
 | 📞 Звонки | [api/calls.md](api/calls.md) | LiveKit, запись, WebRTC-сигналинг, STUN/TURN, завершение/отклонение, stale cleanup |
 | 🔔 Уведомления | [api/notifications.md](api/notifications.md) | push-токены, in-app лента |
 | 🔒 E2EE | [api/e2ee.md](api/e2ee.md) | prekey-бандлы для сквозного шифрования |
 | 📱 Телеметрия телефона | [api/phone.md](api/phone.md) | 17 категорий данных с устройства (batch) |
-| 🛡 Админка | [api/admin.md](api/admin.md) · [../ADMIN.md](../ADMIN.md) | пользователи, устройства, статистика, broadcast |
+| 🛡 Админка | [api/admin.md](api/admin.md) · [guides/ADMIN.md](guides/ADMIN.md) | пользователи, устройства, статистика, broadcast |
 | 🪝 Вебхуки | [api/webhooks.md](api/webhooks.md) | исходящие события для внешних систем |
-| 🚢 Развёртывание | [api/deployment.md](api/deployment.md) · [../DEPLOYMENT.md](../DEPLOYMENT.md) | Docker Compose, Traefik, миграции, VPS |
-| 📃 Каталог эндпоинтов | [../ENDPOINTS.md](../ENDPOINTS.md) | таблица всех маршрутов |
+| 🚢 Развёртывание | [api/deployment.md](api/deployment.md) · [guides/DEPLOYMENT.md](guides/DEPLOYMENT.md) | Docker Compose, Traefik, миграции, VPS |
+| 📃 Каталог эндпоинтов | [guides/ENDPOINTS.md](guides/ENDPOINTS.md) | таблица всех маршрутов |
 | 🧾 Swagger / OpenAPI | [swagger.json](swagger.json) · [swagger.yaml](swagger.yaml) | машинно-читаемая спецификация |
 
 ## 🧭 С чего начать

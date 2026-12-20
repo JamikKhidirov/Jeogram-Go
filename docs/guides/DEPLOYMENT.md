@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/assets/hdr-deploy.svg" width="100%" alt="Деплой и эксплуатация"/>
+  <img src="../assets/hdr-deploy.svg" width="100%" alt="Деплой и эксплуатация"/>
 </p>
 # Деплой и эксплуатация Jeogram
 
@@ -120,7 +120,7 @@ docker exec -i jeogram-postgres psql -U jeogram -d jeogram < dump.sql
 ## 6. CI/CD
 
 Автоматическая сборка, тесты и сборка образа описаны в
-[`.github/workflows/ci.yml`](.github/workflows/ci.yml) (GitHub Actions):
+[`.github/workflows/ci.yml`](../../.github/workflows/ci.yml) (GitHub Actions):
 `lint` (go vet) → `test` (`go test ./...`) → `build` (`go build ./...`) →
 `docker-build` (сборка образа по Dockerfile). См. раздел ниже и сам файл.
 
@@ -139,7 +139,7 @@ make docker-up   # docker compose up --build -d
 
 Полный список (**147 путей / 203 HTTP-операции**) с параметрами — в
 [ENDPOINTS.md](ENDPOINTS.md), [Swagger UI](http://localhost:8080/swagger/index.html)
-и [docs/api/README.md](docs/api/README.md). Группы: **Auth, User, Contacts, Chats,
+и [docs/api/README.md](../api/README.md). Группы: **Auth, User, Contacts, Chats,
 Messages, Media, Notifications, E2EE, Calls (WebRTC + LiveKit), Realtime (WebSocket +
 Socket.IO), Phone, Admin**, плюс исходящие Webhooks.
 

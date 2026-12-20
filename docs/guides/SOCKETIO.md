@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/assets/hdr-realtime.svg" width="100%" alt="Socket.IO"/>
+  <img src="../assets/hdr-realtime.svg" width="100%" alt="Socket.IO"/>
 </p>
 # Socket.IO (`/socket.io`)
 

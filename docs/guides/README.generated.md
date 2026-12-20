@@ -1,7 +1,7 @@
 # 🚀 Jeogram
 
 <p align="center">
-  <img src="docs/assets/hero.svg" width="100%" alt="Jeogram — мессенджер на Go"/>
+  <img src="../assets/hero.svg" width="100%" alt="Jeogram — мессенджер на Go"/>
 </p>
 
 <p align="center">
@@ -17,14 +17,14 @@
 времени, звонки через **LiveKit**, 2FA, сквозное шифрование (E2EE-prekeys),
 push-уведомления и админка.
 
-<p align="center"><img src="docs/assets/typing.svg" width="100%" alt="Анимированные возможности Jeogram"/></p>
+<p align="center"><img src="../assets/typing.svg" width="100%" alt="Анимированные возможности Jeogram"/></p>
 
-<p align="center"><img src="docs/assets/divider.svg" width="100%" alt=""/></p>
+<p align="center"><img src="../assets/divider.svg" width="100%" alt=""/></p>
 
 ## ⚡ Быстрый старт
 
 <p align="center">
-  <img src="docs/assets/flow.svg" width="100%" alt="5 шагов до первого сообщения"/>
+  <img src="../assets/flow.svg" width="100%" alt="5 шагов до первого сообщения"/>
 </p>
 
 <details>
@@ -66,7 +66,7 @@ Redis + LiveKit; `start.cmd -Mode full` — полный стек, `stop.cmd` �
 ## 📡 Realtime
 
 <p align="center">
-  <img src="docs/assets/realtime.svg" width="100%" alt="Доставка событий в реальном времени"/>
+  <img src="../assets/realtime.svg" width="100%" alt="Доставка событий в реальном времени"/>
 </p>
 
 - Два равнозначных транспорта для одних и тех же событий: **raw WebSocket**
@@ -85,7 +85,7 @@ Redis + LiveKit; `start.cmd -Mode full` — полный стек, `stop.cmd` �
 - Полное описание событий и payload — [WEBSOCKET.md](WEBSOCKET.md);
   Socket.IO — [SOCKETIO.md](SOCKETIO.md).
 
-<p align="center"><img src="docs/assets/divider.svg" width="100%" alt=""/></p>
+<p align="center"><img src="../assets/divider.svg" width="100%" alt=""/></p>
 
 ## ✨ Возможности
 
@@ -131,7 +131,7 @@ Redis + LiveKit; `start.cmd -Mode full` — полный стек, `stop.cmd` �
 ## 🏗️ Архитектура
 
 <p align="center">
-  <img src="docs/assets/architecture.svg" width="100%" alt="Архитектура Jeogram"/>
+  <img src="../assets/architecture.svg" width="100%" alt="Архитектура Jeogram"/>
 </p>
 
 <details>
@@ -167,26 +167,26 @@ internal/
 ## 🧰 Технологический стек
 
 <p align="center">
-  <img src="docs/assets/stack.svg" width="100%" alt="Технологический стек"/>
+  <img src="../assets/stack.svg" width="100%" alt="Технологический стек"/>
 </p>
 
-<p align="center"><img src="docs/assets/divider.svg" width="100%" alt=""/></p>
+<p align="center"><img src="../assets/divider.svg" width="100%" alt=""/></p>
 
 ## 📚 Документация
 
 | Раздел | Файл |
 | --- | --- |
-| 🗂 **Хаб документации** | [docs/README.md](docs/README.md) |
-| 🔌 API (все группы) | [docs/api/README.md](docs/api/README.md) |
+| 🗂 **Хаб документации** | [docs/README.md](../README.md) |
+| 🔌 API (все группы) | [docs/api/README.md](../api/README.md) |
 | 🧾 Swagger UI | http://localhost:8080/swagger/index.html |
-| 📬 Postman-коллекция | [postman/Jeogram API.postman_collection.json](postman/Jeogram%20API.postman_collection.json) |
+| 📬 Postman-коллекция | [postman/Jeogram API.postman_collection.json](../../postman/Jeogram%20API.postman_collection.json) |
 | 📃 Полный каталог эндпоинтов | [ENDPOINTS.md](ENDPOINTS.md) |
 | 📡 WebSocket | [WEBSOCKET.md](WEBSOCKET.md) |
 | 🔌 Socket.IO | [SOCKETIO.md](SOCKETIO.md) |
 | 🌐 Один адрес для мобильного клиента | [NETWORKING.md](NETWORKING.md) |
 | 🛡 Админка | [ADMIN.md](ADMIN.md) |
 | 🚢 Деплой и эксплуатация | [DEPLOYMENT.md](DEPLOYMENT.md) |
-| 📊 Схема API | [docs/api/deployment.md](docs/api/deployment.md) |
+| 📊 Схема API | [docs/api/deployment.md](../api/deployment.md) |
 
 ## 🧪 Тесты и качество
 
@@ -214,12 +214,12 @@ MIT © 2024 Jeogram Dev · автор — [JamikKhidirov](https://github.com/Jam
 
 <p align="center">
   <a href="https://github.com/JamikKhidirov/Jeogram-Go/stargazers">
-    <img src="docs/assets/star-cta.svg" width="100%" alt="Поставьте звезду проекту Jeogram"/>
+    <img src="../assets/star-cta.svg" width="100%" alt="Поставьте звезду проекту Jeogram"/>
   </a>
 </p>
 
 <p align="center">
-  <img src="docs/assets/divider.svg" width="100%" alt=""/>
+  <img src="../assets/divider.svg" width="100%" alt=""/>
   <br>
   <sub>Jeogram — это начало, а не конец. Твоя помощь сделает его лучше! 🌟</sub>
 </p>

@@ -102,7 +102,7 @@ func item(name, method, path, body, desc string, protected bool, query []queryPa
 func main() {
 	c := Collection{}
 	c.Info.Name = "Jeogram Messenger API"
-	c.Info.Description = "Коллекция Jeogram Messenger. 1) Откройте папку Auth → Register, затем Login (токен сохраняется автоматически). 2) Остальные запросы используют Bearer {{accessToken}}. 3) Для realtime см. описание папки Realtime (WebSocket) и файл SOCKETIO.md."
+	c.Info.Description = "Коллекция Jeogram Messenger. 1) Откройте папку Auth → Register, затем Login (токен сохраняется автоматически). 2) Остальные запросы используют Bearer {{accessToken}}. 3) Для realtime см. описание папки Realtime (WebSocket) и файл docs/guides/SOCKETIO.md."
 	c.Info.Schema = "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
 	c.Variable = []variable{
 		{Key: "baseUrl", Value: "http://localhost:8080"},
@@ -245,7 +245,7 @@ func main() {
 	)
 
 	// ----- Realtime (WebSocket) -----
-	rt := Folder{Name: "Realtime (WebSocket)", Description: "Raw WebSocket: подключайтесь через вкладку Postman WebSocket к ws://{{baseUrl}}/ws?token={{accessToken}}. События: message.new, message.read, typing, presence, notification, call.signal. См. WEBSOCKET.md."}
+	rt := Folder{Name: "Realtime (WebSocket)", Description: "Raw WebSocket: подключайтесь через вкладку Postman WebSocket к ws://{{baseUrl}}/ws?token={{accessToken}}. События: message.new, message.read, typing, presence, notification, call.signal. См. docs/guides/WEBSOCKET.md."}
 	rt.Item = append(rt.Item, Item{
 		Name: "Connect (WebSocket)",
 		Request: Request{

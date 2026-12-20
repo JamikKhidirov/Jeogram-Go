@@ -171,6 +171,18 @@ services:
       LIVEKIT_API_SECRET: "secret"
       LIVEKIT_ROOM_PREFIX: "jeogram_"
       SOCKETIO_ENABLED: "true"
+      # Email-коды (SMTP). Заполните SMTP_* в .env и поставьте SMTP_ENABLED=true.
+      # Порт 587 — STARTTLS; порт 465 — SMTP_SSL=true.
+      SMTP_ENABLED: "${SMTP_ENABLED:-false}"
+      SMTP_HOST: "${SMTP_HOST:-smtp.gmail.com}"
+      SMTP_PORT: "${SMTP_PORT:-587}"
+      SMTP_USER: "${SMTP_USER:-}"
+      SMTP_PASSWORD: "${SMTP_PASSWORD:-}"
+      SMTP_FROM: "${SMTP_FROM:-}"
+      SMTP_SSL: "${SMTP_SSL:-false}"
+      AUTH_REQUIRE_EMAIL_VERIFIED: "${AUTH_REQUIRE_EMAIL_VERIFIED:-false}"
+      AUTH_OTP_LENGTH: "${AUTH_OTP_LENGTH:-6}"
+      AUTH_CODE_TTL: "${AUTH_CODE_TTL:-10m}"
     volumes:
       - uploads-data:/data/uploads
     # Лейблы Traefik (используются только при запуске профиля `ssl`).

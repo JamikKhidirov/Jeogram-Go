@@ -122,7 +122,7 @@
 - `chat.pinned` / `chat.unpinned` / `chat.archived` / `chat.unarchived` — персональные
   флаги (`payload` содержит обновлённый `chat` для получателя).
 
-Полная таблица payload — [WEBSOCKET.md](../../WEBSOCKET.md), раздел 3.
+Полная таблица payload — [WEBSOCKET.md](../guides/WEBSOCKET.md), раздел 3.
 
 ## Кэширование списка чатов
 

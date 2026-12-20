@@ -900,7 +900,7 @@ WS_EVENTS = (
     "invisible/online_visible=false скрывают присутствие (online:false, last_seen_at:null).\n"
     "Клиент -> сервер: сервер игнорирует входящие фреймы (кроме сигналинга на /calls/ws); "
     "«печатает…» отправляется HTTP-запросом POST /chats/{chat_id}/typing.\n"
-    "Сервер шлёт ping каждые 30 секунд. Полная таблица — WEBSOCKET.md."
+    "Сервер шлёт ping каждые 30 секунд. Полная таблица — docs/guides/WEBSOCKET.md."
 )
 
 WS_ITEMS = {

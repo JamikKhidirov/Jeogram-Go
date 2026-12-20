@@ -11,7 +11,7 @@
 > `ws://192.168.1.50:8080/ws?token=<access_token>`.
 > Нужно задать `LAN_IP=192.168.1.50` и `HTTP_HOST=0.0.0.0` в `.env`, а также
 > разрешить порт 8080 в брандмауэре Windows. Подробности и диагностика —
-> в [WEBSOCKET.md](../../WEBSOCKET.md), раздел 0 и 14.
+> в [WEBSOCKET.md](../guides/WEBSOCKET.md), раздел 0 и 14.
 
 ---
 
@@ -31,7 +31,7 @@ ws://localhost:8080/ws?token=<access_token>
 прочтение) выполняются по HTTP, а результат приходит событием. Единственный
 WebSocket, принимающий кадры от клиента, — `/calls/ws` (WebRTC-сигналинг).
 
-Подробная документация со всеми событиями: [WEBSOCKET.md](../../WEBSOCKET.md).
+Подробная документация со всеми событиями: [WEBSOCKET.md](../guides/WEBSOCKET.md).
 
 ---
 
@@ -48,13 +48,13 @@ npm install socket.io-client@2.3.1
 
 ## 5. События (payload)
 
-Полная таблица событий и `payload` — в [WEBSOCKET.md](../../WEBSOCKET.md), раздел 3.
+Полная таблица событий и `payload` — в [WEBSOCKET.md](../guides/WEBSOCKET.md), раздел 3.
 
 ---
 
 ## События в реальном времени
 
-Все события (payload и поля) детально описаны в [WEBSOCKET.md](../../WEBSOCKET.md), раздел 3.
+Все события (payload и поля) детально описаны в [WEBSOCKET.md](../guides/WEBSOCKET.md), раздел 3.
 
 | Событие | Когда | Канал | Push |
 |---------|-------|-------|------|
