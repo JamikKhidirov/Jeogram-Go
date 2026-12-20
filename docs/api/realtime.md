@@ -46,27 +46,43 @@ ws://localhost:8080/socket.io/?token=<access_token>&EIO=3&transport=websocket
 npm install socket.io-client@2.3.1
 ```
 
-События идентичны WebSocket. Каждый пользователь подключается в приватную комнату `u:<userID>`.
+## 5. События (payload)
+
+Полная таблица событий и `payload` — в [WEBSOCKET.md](../../WEBSOCKET.md), раздел 3.
 
 ---
 
 ## События в реальном времени
 
+Все события (payload и поля) детально описаны в [WEBSOCKET.md](../../WEBSOCKET.md), раздел 3.
+
 | Событие | Когда | Канал | Push |
 |---------|-------|-------|------|
+| `chat.created` | Создан чат | WebSocket + Socket.IO | ❌ |
+| `chat.updated` | Изменён чат (название/аватар/описание/E2EE/роль/владелец/mute/invite) | WebSocket + Socket.IO | ❌ |
+| `chat.participant_added` / `chat.participant_removed` | Изменён состав участников | WebSocket + Socket.IO | ❌ |
+| `chat.left` | Выход из чата (с `new_owner_id` при передаче прав) | WebSocket + Socket.IO | ❌ |
+| `chat.pinned` / `chat.unpinned` | Закреплён/откреплён чат у пользователя | WebSocket + Socket.IO | ❌ |
+| `chat.archived` / `chat.unarchived` | Архив чата у пользователя | WebSocket + Socket.IO | ❌ |
 | `message.new` | Новое сообщение | WebSocket + Socket.IO | ✅ FCM + APNs |
 | `message.edited` | Редактирование | WebSocket + Socket.IO | ❌ |
-| `message.read` | Прочтение | WebSocket + Socket.IO | ❌ |
-| `call.started` | Начат звонок | WebSocket + Socket.IO | ✅ FCM + APNs |
+| `message.deleted` | Удаление у себя или «для всех» | WebSocket + Socket.IO | ❌ |
+| `message.deleted_for_all` | Удаление «для всех» | WebSocket + Socket.IO | ❌ |
+| `message.read` | Прочтение (`chat_id`, `message_id`, `reader_id`, `user_id`) | WebSocket + Socket.IO | ❌ |
+| `message.reaction` | Реакция добавлена/убрана (`action: add|remove`, `reactions`) | WebSocket + Socket.IO | ❌ |
+| `message.pinned` / `message.unpinned` | Закреп/откреп сообщения | WebSocket + Socket.IO | ❌ |
+| `message.typing` | Индикатор печати | WebSocket + Socket.IO | ❌ |
+| `call.started` | Начат звонок (`call`, `call_id`, `chat_id`, `initiator`, `initiator_id`, `room_name`) | WebSocket + Socket.IO | ✅ FCM + APNs |
+| `call.joined` | Участник присоединился | WebSocket + Socket.IO | ❌ |
 | `call.signal` | WebRTC/SDP сигнал | WebSocket + Socket.IO | ❌ |
 | `call.participant_muted` | Мьют участника | WebSocket + Socket.IO | ❌ |
-| `call.ended` | Завершён звонок | WebSocket + Socket.IO | ❌ |
+| `call.ended` | Завершён/отклонён/истёк TTL (`status`, `ended_by`, `reason`, `ended_at`) | WebSocket + Socket.IO | ❌ |
 | `notification` | Новое уведомление | WebSocket + Socket.IO | ✅ FCM + APNs |
-| `presence` | Онлайн-статус | WebSocket + Socket.IO | ❌ |
-| `user.status` | Статус пользователя | WebSocket + Socket.IO | ❌ |
+| `presence` | Изменение присутствия (`user_id`, `online`, `last_seen_at`) | WebSocket + Socket.IO | ❌ |
+| `user.status` | Смена статуса/присутствия (`user_id`, `status?`, `online`, `last_seen_at`) | WebSocket + Socket.IO | ❌ |
 | `admin.broadcast` | Админ-рассылка | WebSocket + Socket.IO | ✅ FCM + APNs |
 | `auth.code_sent` | Код на email | WebSocket + Socket.IO | ❌ |
-| `profile.updated` | Обновлён профиль | WebSocket + Socket.IO | ❌ |
+| `profile.updated` | Обновлён профиль (`user_id`, `fields`, `user`) | WebSocket + Socket.IO | ❌ |
 
 ---
 
@@ -84,16 +100,17 @@ npm install socket.io-client@2.3.1
 
 ### LiveKit (аудио/видео звонки с записью)
 
-- `POST /calls/livekit/start` — создать звонок (создаёт LiveKit комнату)
-- `POST /calls/livekit/{id}/end` — завершить звонок
-- `POST /calls/livekit/{id}/join` — присоединиться к групповому звонку
+- `POST /calls/livekit/start` — создать звонок (создаёт LiveKit комнату, рассылает `call.started`)
+- `POST /calls/livekit/{id}/end` — завершить звонок (любой участник чата, идемпотентно)
+- `POST /calls/livekit/{id}/decline` — отклонить/завершить звонок (алиас `/end`)
+- `POST /calls/livekit/{id}/join` — присоединиться к групповому звонку (`token`, `room_name`, `client_url`)
 - `GET /calls/livekit/{id}/token` — получить LiveKit JWT-токен
 - `POST /calls/livekit/{id}/mute` — мьют микрофона/камеры
 - `POST /calls/livekit/{id}/record/start` — запустить запись
 - `POST /calls/livekit/{id}/record/stop` — остановить запись
 - `GET /calls/livekit/{id}/recording` — получить ссылку на запись
 - `GET /calls/livekit/rooms` — список активных комнат
-- `GET /calls/livekit/ice-servers` — STUN/TURN серверы
+- `GET /calls/livekit/ice-servers` — ICE-серверы + `client_url` (`ws://`/`wss://`) + `recording_enabled`
 
 ### WebRTC-сигналинг
 

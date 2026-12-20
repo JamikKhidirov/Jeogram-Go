@@ -88,7 +88,7 @@ func (r *Redis) SetUserStatus(ctx context.Context, userID, status string, ttl ti
 
 // GetUserStatus retrieves the presence status of a user.
 func (r *Redis) GetUserStatus(ctx context.Context, userID string) (string, bool, error) {
-	return r.Get(ctx, "presence:" + userID)
+	return r.Get(ctx, "presence:"+userID)
 }
 
 // SetCall stores a call record in Redis for fast lookup.
@@ -98,7 +98,7 @@ func (r *Redis) SetCall(ctx context.Context, callID string, data []byte, ttl tim
 
 // GetCall retrieves a call record from Redis.
 func (r *Redis) GetCall(ctx context.Context, callID string) (string, bool, error) {
-	return r.Get(ctx, "call:" + callID)
+	return r.Get(ctx, "call:"+callID)
 }
 
 // SetRecordingURL stores the recording URL for a call.
@@ -108,7 +108,7 @@ func (r *Redis) SetRecordingURL(ctx context.Context, callID, url string) error {
 
 // GetRecordingURL retrieves the recording URL for a call.
 func (r *Redis) GetRecordingURL(ctx context.Context, callID string) (string, bool, error) {
-	return r.Get(ctx, "recording:" + callID)
+	return r.Get(ctx, "recording:"+callID)
 }
 
 // SetOnline marks a user as online and stores their connection info.

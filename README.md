@@ -84,12 +84,12 @@ Cmd (entry)
   <img src="docs/assets/calls.svg" width="100%" alt="Анимированные звонки LiveKit: комната, запись, WebRTC-сигналинг" />
 </p>
 
-- **Аутентификация**: регистрация, вход, обновление токена (JWT access/refresh), выход
-- **Пользователи**: профиль, настройки (тема, язык, уведомления, видимость), поиск, блокировки
-- **Чаты**: приватные (1-на-1, дедупликация) и групповые
-- **Групповые чаты и права**: роли `owner` / `admin` / `member`; назначение/понижение админов, удаление участников, смена названия/аватара, удаление сообщений «для всех»
-- **Сообщения**: текст, голосовые и изображения (загрузка файлов), редактирование, удаление, ответы, пересылка, реакции (эмодзи), закрепы, поиск, индикатор печати, отметки о прочтении, счётчик непрочитанных
-- **Медиа**: загрузка изображений и голосовых сообщений с валидацией типа/размера
+- **Аутентификация**: регистрация, вход, обновление токена (JWT access/refresh), выход, 2FA (TOTP), OTP
+- **Пользователи**: профиль, настройки (тема, язык, уведомления, `online_visible`), публичный профиль `GET /users/{user_id}` без email/телефона, аватар (загрузка multipart/удаление), `bio`, поиск, блокировки, присутствие (`online`/`last_seen_at`, `dnd`, `invisible`)
+- **Чаты**: приватные (1-на-1, дедупликация) и групповые; `PublicChat` с участниками, последним сообщением и `unread_count`; `archived=true|false`; персональные закрепление/архив/ mute
+- **Групповые чаты и права**: роли `owner` / `admin` / `member`; описание, код приглашения (`GET /chats/{id}/invite`, `POST /chats/join`), список участников с профилями, назначение/понижение админов, удаление участников, передача владельца и автоматическая передача при выходе owner, аватар чата (загрузка/удаление), WebSocket-события `chat.*`
+- **Сообщения**: текст, голосовые, изображения, видео, документы, GIF и стикеры; редактирование, удаление у себя и «для всех» (`message.deleted`, `message.deleted_for_all`), ответы, пересылка, реакции (`message.reaction`, `GET /messages/{id}/reactions`), закрепы, поиск, индикатор печати, сохранённые read receipts (`read_by`, `status: "read"`, `POST /chats/{id}/read` idempotent), счётчик непрочитанных, отложенная отправка, необязательный поиск GIF (Tenor, `TENOR_API_KEY`)
+- **Медиа**: загрузка `image|voice|video|document|avatar|gif|sticker` с валидацией типа/размера, UUID-имена файлов, абсолютные URL с `PUBLIC_BASE_URL`
 - **Уведомления**: Kafka-консьюмер, который при новом сообщении
   - сохраняет in-app уведомление,
   - отправляет **push** (iOS/APNs и Android/FCM) в зависимости от платформы устройства,
@@ -100,10 +100,10 @@ Cmd (entry)
   работает напрямую через оба транспорта.
 - **Ответ из уведомления**: пуш содержит `chat_id`; клиент (например, Android) может
   сразу отправить ответ `POST /chats/{chat_id}/messages` с текстом — без доп. экранов.
-- **Звонки**: WebRTC-сигналинг через WebSocket + запись звонков в БД; управление:
+- **Звонки**: WebRTC-сигналинг через WebSocket + LiveKit SFU (`jeogram_<call_id>`) и запись звонков в БД; управление:
   отключение микрофона/камеры (`POST /calls/{id}/mute`), старт/стоп записи
   (`POST /calls/{id}/record`), список активных звонков (`GET /calls/active`),
-  присоединение к групповому звонку (`POST /calls/{id}/join`).
+  присоединение к групповому звонку (`POST /calls/{id}/join`); завершить/отклонить звонок может любой участник чата (`/end`, `/decline`, идемпотентно, `reason: declined`), `client_url` нормализуется до `ws://`/`wss://`, зависшие звонки закрываются cleanup-воркером (`RTC_CALL_STALE_TTL`)
 
 ## 📦 Стэк технологий
 
@@ -272,9 +272,11 @@ HTTP_PORT=8080 go run .
 
 ## 📚 Документация
 
-- **API спецификация** → [Swagger UI](http://localhost:8080/swagger/index.html)
+- **API спецификация** → [Swagger UI](http://localhost:8080/swagger/index.html) · [swagger.json](docs/swagger.json)
 - **Postman коллекция** → [Jeogram API.postman_collection.json](postman/Jeogram%20API.postman_collection.json)
 - **Полная документация** → [docs/api/README.md](docs/api/README.md)
+- **Каталог всех эндпоинтов** → [ENDPOINTS.md](ENDPOINTS.md)
+- **WebSocket события** → [WEBSOCKET.md](WEBSOCKET.md) · [SOCKETIO.md](SOCKETIO.md)
 - **Один постоянный адрес сервиса** → [NETWORKING.md](NETWORKING.md)
 
 ### Основные разделы
@@ -283,12 +285,13 @@ HTTP_PORT=8080 go run .
 - [Пользователи, профиль, контакты](docs/api/users.md)
 - [Чаты](docs/api/chats.md)
 - [Сообщения](docs/api/messages.md)
-- [Звонки (WebRTC)](docs/api/calls.md)  
+- [Звонки (LiveKit + WebRTC)](docs/api/calls.md)
 - [Сбор данных с телефона](docs/api/phone.md)
 - [Уведомления](docs/api/notifications.md)
 - [Realtime: WebSocket и Socket.IO](docs/api/realtime.md)
 - [Админка](docs/api/admin.md)
 - [Развёртывание (Docker)](docs/api/deployment.md)
+- [Webhook-уведомления](docs/api/webhooks.md)
 
 ## 📝 Приложение
 

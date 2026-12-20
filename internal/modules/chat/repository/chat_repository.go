@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jeogram/messenger/internal/modules/chat/domain"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // ErrChatNotFound indicates a missing chat.
@@ -77,11 +78,19 @@ func (r *ChatRepository) Get(ctx context.Context, chatID string) (*domain.Chat, 
 }
 
 func (r *ChatRepository) ListForUser(ctx context.Context, userID string) ([]domain.Chat, error) {
+	return r.ListForUserFiltered(ctx, userID, nil)
+}
+
+// ListForUserFiltered returns the user's chats, optionally filtered by archived flag.
+func (r *ChatRepository) ListForUserFiltered(ctx context.Context, userID string, archived *bool) ([]domain.Chat, error) {
 	var chats []domain.Chat
-	err := r.db.WithContext(ctx).
+	q := r.db.WithContext(ctx).
 		Joins("JOIN chat_participants cp ON cp.chat_id = chats.id").
-		Where("cp.user_id = ?", userID).
-		Order("chats.updated_at DESC").
+		Where("cp.user_id = ?", userID)
+	if archived != nil {
+		q = q.Where("cp.archived = ?", *archived)
+	}
+	err := q.Order("chats.updated_at DESC").
 		Find(&chats).Error
 	return chats, err
 }
@@ -131,6 +140,9 @@ func (r *ChatRepository) GetParticipant(ctx context.Context, chatID, userID stri
 func (r *ChatRepository) IsAdmin(ctx context.Context, chatID, userID string) (bool, error) {
 	cp, err := r.GetParticipant(ctx, chatID, userID)
 	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return false, nil
+		}
 		return false, err
 	}
 	return cp.Role == string(domain.RoleAdmin) || cp.Role == string(domain.RoleOwner), nil
@@ -140,6 +152,9 @@ func (r *ChatRepository) IsAdmin(ctx context.Context, chatID, userID string) (bo
 func (r *ChatRepository) IsOwner(ctx context.Context, chatID, userID string) (bool, error) {
 	cp, err := r.GetParticipant(ctx, chatID, userID)
 	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return false, nil
+		}
 		return false, err
 	}
 	return cp.Role == string(domain.RoleOwner), nil
@@ -158,11 +173,13 @@ func (r *ChatRepository) RemoveParticipant(ctx context.Context, chatID, userID s
 		Delete(&domain.ChatParticipant{}).Error
 }
 
-// UpdateChat saves title/avatar changes.
+// UpdateChat saves title/avatar/description changes.
 func (r *ChatRepository) UpdateChat(ctx context.Context, chat *domain.Chat) error {
 	return r.db.WithContext(ctx).Model(chat).Updates(map[string]interface{}{
-		"title":      chat.Title,
-		"avatar_url": chat.AvatarURL,
+		"title":       chat.Title,
+		"avatar_url":  chat.AvatarURL,
+		"description": chat.Description,
+		"updated_at":  time.Now(),
 	}).Error
 }
 
@@ -174,7 +191,113 @@ func (r *ChatRepository) SetEncryption(ctx context.Context, chatID, encryption s
 
 func (r *ChatRepository) AddParticipant(ctx context.Context, chatID, userID string) error {
 	cp := domain.ChatParticipant{ChatID: chatID, UserID: userID, Role: "member", JoinedAt: time.Now()}
-	return r.db.WithContext(ctx).Create(&cp).Error
+	return r.db.WithContext(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(&cp).Error
+}
+
+// ParticipantsDetailed returns participant rows for a chat (earliest first).
+func (r *ChatRepository) ParticipantsDetailed(ctx context.Context, chatID string) ([]domain.ChatParticipant, error) {
+	var list []domain.ChatParticipant
+	err := r.db.WithContext(ctx).
+		Where("chat_id = ?", chatID).
+		Order("joined_at ASC").
+		Find(&list).Error
+	return list, err
+}
+
+// SetPinned sets the per-user pinned flag for a chat.
+func (r *ChatRepository) SetPinned(ctx context.Context, chatID, userID string, pinned bool) error {
+	res := r.db.WithContext(ctx).Model(&domain.ChatParticipant{}).
+		Where("chat_id = ? AND user_id = ?", chatID, userID).
+		Update("pinned", pinned)
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return ErrNotParticipant
+	}
+	return nil
+}
+
+// SetArchived sets the per-user archived flag for a chat.
+func (r *ChatRepository) SetArchived(ctx context.Context, chatID, userID string, archived bool) error {
+	res := r.db.WithContext(ctx).Model(&domain.ChatParticipant{}).
+		Where("chat_id = ? AND user_id = ?", chatID, userID).
+		Update("archived", archived)
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return ErrNotParticipant
+	}
+	return nil
+}
+
+// TransferOwnership makes newOwner the chat owner and demotes the previous owner.
+func (r *ChatRepository) TransferOwnership(ctx context.Context, chatID, newOwner string) error {
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Model(&domain.ChatParticipant{}).
+			Where("chat_id = ? AND role = ?", chatID, domain.RoleOwner).
+			Update("role", domain.RoleAdmin).Error; err != nil {
+			return err
+		}
+		res := tx.Model(&domain.ChatParticipant{}).
+			Where("chat_id = ? AND user_id = ?", chatID, newOwner).
+			Update("role", domain.RoleOwner)
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			return ErrNotParticipant
+		}
+		return nil
+	})
+}
+
+// NextOwnerCandidate returns the preferred next owner (admin first, then earliest joined).
+func (r *ChatRepository) NextOwnerCandidate(ctx context.Context, chatID, excludeUserID string) (string, error) {
+	var cp domain.ChatParticipant
+	err := r.db.WithContext(ctx).
+		Where("chat_id = ? AND user_id <> ?", chatID, excludeUserID).
+		Order("CASE WHEN role = 'admin' THEN 0 ELSE 1 END, joined_at ASC").
+		First(&cp).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return "", ErrNotParticipant
+	}
+	if err != nil {
+		return "", err
+	}
+	return cp.UserID, nil
+}
+
+// SetInviteCode persists the invite code for a chat.
+func (r *ChatRepository) SetInviteCode(ctx context.Context, chatID, code string) error {
+	return r.db.WithContext(ctx).Model(&domain.Chat{}).
+		Where("id = ?", chatID).Update("invite_code", code).Error
+}
+
+// FindByInviteCode returns a chat by invite code.
+func (r *ChatRepository) FindByInviteCode(ctx context.Context, code string) (*domain.Chat, error) {
+	var chat domain.Chat
+	err := r.db.WithContext(ctx).Where("invite_code = ?", code).First(&chat).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, ErrChatNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &chat, nil
+}
+
+// CoParticipantIDs returns ids of users sharing at least one chat with userID.
+func (r *ChatRepository) CoParticipantIDs(ctx context.Context, userID string) ([]string, error) {
+	var ids []string
+	err := r.db.WithContext(ctx).
+		Model(&domain.ChatParticipant{}).
+		Where("user_id <> ? AND chat_id IN (?)", userID,
+			r.db.Model(&domain.ChatParticipant{}).Select("chat_id").Where("user_id = ?", userID)).
+		Distinct("user_id").
+		Pluck("user_id", &ids).Error
+	return ids, err
 }
 
 // SetMuted toggles the mute flag for a participant (silences push/notifications).

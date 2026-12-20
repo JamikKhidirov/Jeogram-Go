@@ -37,6 +37,7 @@ func NewMediaHandler(svc *service.MediaService, jwt *auth.JWT) *MediaHandler {
 //	@Security	BearerAuth
 func (h *MediaHandler) RegisterRoutes(r chi.Router) {
 	r.With(middleware.JWTAuth(h.jwt)).Post("/media/upload", h.Upload)
+	r.Get("/media/gif/search", h.GIFSearch)
 	r.Get("/media/{type}/{file}", h.Serve)
 	r.Get("/media/{id}/download", h.Download)
 	r.Get("/media/{id}/thumbnail", h.Thumbnail)
@@ -61,10 +62,11 @@ func (h *MediaHandler) Upload(w http.ResponseWriter, r *http.Request) {
 	}
 	mediaType := domain.MediaType(r.FormValue("type"))
 	switch mediaType {
-	case domain.MediaImage, domain.MediaVoice, domain.MediaVideo, domain.MediaDocument:
+	case domain.MediaImage, domain.MediaVoice, domain.MediaVideo, domain.MediaDocument,
+		domain.MediaAvatar, domain.MediaGif, domain.MediaSticker:
 		// ok
 	default:
-		response.WriteError(w, http.StatusBadRequest, "bad_request", "type must be one of image|voice|video|document")
+		response.WriteError(w, http.StatusBadRequest, "bad_request", "type must be one of image|voice|video|document|avatar|gif|sticker")
 		return
 	}
 	file, header, err := r.FormFile("file")
@@ -171,7 +173,9 @@ func (h *MediaHandler) Thumbnail(w http.ResponseWriter, r *http.Request) {
 		response.WriteError(w, http.StatusNotFound, "not_found", "media not found")
 		return
 	}
-	if rec.Type != domain.MediaImage && rec.Type != domain.MediaVideo {
+	if rec.Type != domain.MediaImage && rec.Type != domain.MediaVideo &&
+		rec.Type != domain.MediaAvatar && rec.Type != domain.MediaGif &&
+		rec.Type != domain.MediaSticker && rec.Type != domain.MediaDocument {
 		response.WriteError(w, http.StatusNotFound, "not_found", "no thumbnail for this media type")
 		return
 	}
@@ -181,6 +185,37 @@ func (h *MediaHandler) Thumbnail(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.ServeFile(w, r, path)
+}
+
+// GIFSearch ищет GIF через Tenor (требует TENOR_API_KEY).
+// @Summary Поиск GIF
+// @Tags media
+// @Produce json
+// @Param q query string true "поисковый запрос"
+// @Param limit query int false "лимит"
+// @Success 200 {object} response.APIResponse
+// @Router /media/gif/search [get]
+// @Security BearerAuth
+func (h *MediaHandler) GIFSearch(w http.ResponseWriter, r *http.Request) {
+	query := r.URL.Query().Get("q")
+	if query == "" {
+		query = r.URL.Query().Get("query")
+	}
+	if query == "" {
+		response.WriteError(w, http.StatusBadRequest, "bad_request", "query parameter 'q' is required")
+		return
+	}
+	if h.svc == nil || !h.svc.GIFSearchEnabled() {
+		response.WriteError(w, http.StatusServiceUnavailable, "gif_search_unavailable", "GIF search is not configured (TENOR_API_KEY)")
+		return
+	}
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	results, err := h.svc.SearchGIF(r.Context(), query, limit)
+	if err != nil {
+		response.WriteError(w, http.StatusBadGateway, "gif_search_failed", err.Error())
+		return
+	}
+	response.WriteOK(w, map[string]interface{}{"results": results})
 }
 
 // DeleteMedia удаляет файл и его метаданные (только владелец или админ).

@@ -2,9 +2,14 @@ package handler
 
 import (
 	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
+	"strconv"
+	"strings"
 
 	"github.com/go-chi/chi/v5"
+	authrepo "github.com/jeogram/messenger/internal/modules/auth/repository"
 	"github.com/jeogram/messenger/internal/modules/chat/domain"
 	chatrepo "github.com/jeogram/messenger/internal/modules/chat/repository"
 	"github.com/jeogram/messenger/internal/modules/chat/service"
@@ -36,18 +41,32 @@ func (h *ChatHandler) RegisterRoutes(r chi.Router) {
 	r.With(middleware.JWTAuth(h.jwt)).Get("/chats", h.List)
 	r.With(middleware.JWTAuth(h.jwt)).Post("/chats/private", h.CreatePrivate)
 	r.With(middleware.JWTAuth(h.jwt)).Post("/chats/group", h.CreateGroup)
+	r.With(middleware.JWTAuth(h.jwt)).Post("/chats/join", h.Join)
+	r.With(middleware.JWTAuth(h.jwt)).Get("/chats/search", h.Search)
 	r.With(middleware.JWTAuth(h.jwt)).Get("/chats/{chat_id}", h.Get)
 	r.With(middleware.JWTAuth(h.jwt)).Put("/chats/{chat_id}", h.UpdateChat)
+	r.With(middleware.JWTAuth(h.jwt)).Get("/chats/{chat_id}/members", h.Members)
 	r.With(middleware.JWTAuth(h.jwt)).Post("/chats/{chat_id}/participants", h.AddParticipant)
 	r.With(middleware.JWTAuth(h.jwt)).Post("/chats/{chat_id}/participants/{user_id}/promote", h.Promote)
 	r.With(middleware.JWTAuth(h.jwt)).Post("/chats/{chat_id}/participants/{user_id}/demote", h.Demote)
 	r.With(middleware.JWTAuth(h.jwt)).Delete("/chats/{chat_id}/participants/{user_id}", h.RemoveParticipant)
 	r.With(middleware.JWTAuth(h.jwt)).Get("/chats/{chat_id}/participants", h.Participants)
-	r.With(middleware.JWTAuth(h.jwt)).Get("/chats/search", h.Search)
 	r.With(middleware.JWTAuth(h.jwt)).Post("/chats/{chat_id}/leave", h.Leave)
 	r.With(middleware.JWTAuth(h.jwt)).Post("/chats/{chat_id}/e2ee/enable", h.EnableE2EE)
 	r.With(middleware.JWTAuth(h.jwt)).Post("/chats/{chat_id}/mute", h.Mute)
 	r.With(middleware.JWTAuth(h.jwt)).Delete("/chats/{chat_id}/mute", h.Unmute)
+	r.With(middleware.JWTAuth(h.jwt)).Post("/chats/{chat_id}/pin", h.Pin)
+	r.With(middleware.JWTAuth(h.jwt)).Delete("/chats/{chat_id}/pin", h.Unpin)
+	r.With(middleware.JWTAuth(h.jwt)).Post("/chats/{chat_id}/unpin", h.Unpin)
+	r.With(middleware.JWTAuth(h.jwt)).Post("/chats/{chat_id}/archive", h.Archive)
+	r.With(middleware.JWTAuth(h.jwt)).Delete("/chats/{chat_id}/archive", h.Unarchive)
+	r.With(middleware.JWTAuth(h.jwt)).Post("/chats/{chat_id}/unarchive", h.Unarchive)
+	r.With(middleware.JWTAuth(h.jwt)).Get("/chats/{chat_id}/invite", h.Invite)
+	r.With(middleware.JWTAuth(h.jwt)).Post("/chats/{chat_id}/transfer-owner", h.TransferOwner)
+	r.With(middleware.JWTAuth(h.jwt)).Post("/chats/{chat_id}/owner", h.TransferOwner)
+	r.With(middleware.JWTAuth(h.jwt)).Post("/chats/{chat_id}/avatar", h.UpdateAvatar)
+	r.With(middleware.JWTAuth(h.jwt)).Post("/chats/{chat_id}/avatar/upload", h.UploadAvatar)
+	r.With(middleware.JWTAuth(h.jwt)).Delete("/chats/{chat_id}/avatar", h.DeleteAvatar)
 }
 
 // Search ищет чаты пользователя по названию.
@@ -115,11 +134,21 @@ func (h *ChatHandler) EnableE2EE(w http.ResponseWriter, r *http.Request) {
 // @Tags chat
 // @Produce json
 // @Security BearerAuth
+// @Param archived query string false "фильтр архива: true/false"
 // @Success 200 {object} response.APIResponse
 // @Router /chats [get]
 func (h *ChatHandler) List(w http.ResponseWriter, r *http.Request) {
 	userID := middleware.UserID(r)
-	chats, err := h.svc.ListChats(r.Context(), userID)
+	var archived *bool
+	if raw := strings.TrimSpace(r.URL.Query().Get("archived")); raw != "" {
+		b, err := strconv.ParseBool(raw)
+		if err != nil {
+			response.WriteError(w, http.StatusBadRequest, "bad_request", "archived must be a boolean")
+			return
+		}
+		archived = &b
+	}
+	chats, err := h.svc.ListChatsFiltered(r.Context(), userID, archived)
 	if err != nil {
 		response.WriteError(w, http.StatusInternalServerError, "internal_error", err.Error())
 		return
@@ -168,7 +197,7 @@ func (h *ChatHandler) CreatePrivate(w http.ResponseWriter, r *http.Request) {
 	}
 	chat, err := h.svc.CreatePrivateChat(r.Context(), userID, req.UserID)
 	if err != nil {
-		response.WriteError(w, http.StatusBadRequest, "bad_request", err.Error())
+		writeChatError(w, err)
 		return
 	}
 	response.WriteCreated(w, chat)
@@ -196,7 +225,7 @@ func (h *ChatHandler) CreateGroup(w http.ResponseWriter, r *http.Request) {
 	}
 	chat, err := h.svc.CreateGroupChat(r.Context(), userID, req)
 	if err != nil {
-		response.WriteError(w, http.StatusBadRequest, "bad_request", err.Error())
+		writeChatError(w, err)
 		return
 	}
 	response.WriteCreated(w, chat)
@@ -234,8 +263,8 @@ func (h *ChatHandler) AddParticipant(w http.ResponseWriter, r *http.Request) {
 	response.WriteCreated(w, chat)
 }
 
-// Participants возвращает список участников чата.
-// @Summary Участники чата
+// Participants возвращает список id участников чата.
+// @Summary Участники чата (id)
 // @Tags chat
 // @Produce json
 // @Security BearerAuth
@@ -253,28 +282,150 @@ func (h *ChatHandler) Participants(w http.ResponseWriter, r *http.Request) {
 	response.WriteOK(w, ids)
 }
 
-// UpdateChat обновляет название/аватар группового чата (только owner/admin).
+// Members возвращает подробный список участников чата (профиль + роль).
+// @Summary Участники чата (подробно)
+// @Tags chat
+// @Produce json
+// @Security BearerAuth
+// @Param chat_id path string true "id чата"
+// @Success 200 {object} response.APIResponse
+// @Router /chats/{chat_id}/members [get]
+func (h *ChatHandler) Members(w http.ResponseWriter, r *http.Request) {
+	userID := middleware.UserID(r)
+	chatID := chi.URLParam(r, "chat_id")
+	members, err := h.svc.Members(r.Context(), chatID, userID)
+	if err != nil {
+		writeChatError(w, err)
+		return
+	}
+	response.WriteOK(w, members)
+}
+
+type updateChatRequest struct {
+	Title       *string `json:"title"`
+	AvatarURL   *string `json:"avatar_url"`
+	Description *string `json:"description"`
+}
+
+// UpdateChat обновляет название/аватар/описание группового чата (только owner/admin).
 // @Summary Обновить чат
 // @Tags chat
 // @Accept json
 // @Produce json
 // @Security BearerAuth
 // @Param chat_id path string true "id чата"
-// @Param body body object false "поля title, avatar_url"
+// @Param body body object false "поля title, avatar_url, description"
 // @Success 200 {object} response.APIResponse
 // @Router /chats/{chat_id} [put]
 func (h *ChatHandler) UpdateChat(w http.ResponseWriter, r *http.Request) {
 	requester := middleware.UserID(r)
 	chatID := chi.URLParam(r, "chat_id")
-	var body struct {
-		Title     string `json:"title"`
-		AvatarURL string `json:"avatar_url"`
-	}
+	var body updateChatRequest
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		response.WriteError(w, http.StatusBadRequest, "bad_request", "invalid json")
 		return
 	}
-	chat, err := h.svc.UpdateChat(r.Context(), chatID, requester, body.Title, body.AvatarURL)
+	chat, err := h.svc.UpdateChatDetails(r.Context(), chatID, requester, body.Title, body.AvatarURL, body.Description)
+	if err != nil {
+		writeChatError(w, err)
+		return
+	}
+	response.WriteOK(w, chat)
+}
+
+// UpdateAvatar обновляет аватар чата. JSON-тело работает как алиас
+// обновления чата (avatar_url/title/description); multipart/form-data
+// загружает файл (поле file или avatar).
+// @Summary Обновить/загрузить аватар чата
+// @Tags chat
+// @Accept json,multipart/form-data
+// @Produce json
+// @Security BearerAuth
+// @Param chat_id path string true "id чата"
+// @Success 200 {object} response.APIResponse
+// @Router /chats/{chat_id}/avatar [post]
+func (h *ChatHandler) UpdateAvatar(w http.ResponseWriter, r *http.Request) {
+	if strings.HasPrefix(strings.ToLower(r.Header.Get("Content-Type")), "multipart/") {
+		h.UploadAvatar(w, r)
+		return
+	}
+	requester := middleware.UserID(r)
+	chatID := chi.URLParam(r, "chat_id")
+	var body updateChatRequest
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		response.WriteError(w, http.StatusBadRequest, "bad_request", "invalid json")
+		return
+	}
+	chat, err := h.svc.UpdateChatDetails(r.Context(), chatID, requester, body.Title, body.AvatarURL, body.Description)
+	if err != nil {
+		writeChatError(w, err)
+		return
+	}
+	response.WriteOK(w, chat)
+}
+
+// UploadAvatar загружает аватар чата (multipart/form-data, поле file или avatar).
+// @Summary Загрузить аватар чата
+// @Tags chat
+// @Accept multipart/form-data
+// @Produce json
+// @Security BearerAuth
+// @Param chat_id path string true "id чата"
+// @Param file formData file true "файл аватара"
+// @Success 200 {object} response.APIResponse
+// @Router /chats/{chat_id}/avatar/upload [post]
+func (h *ChatHandler) UploadAvatar(w http.ResponseWriter, r *http.Request) {
+	requester := middleware.UserID(r)
+	chatID := chi.URLParam(r, "chat_id")
+	if err := r.ParseMultipartForm(32 << 20); err != nil {
+		response.WriteError(w, http.StatusBadRequest, "bad_request", "invalid multipart form")
+		return
+	}
+	file, header, err := r.FormFile("file")
+	if err != nil {
+		file, header, err = r.FormFile("avatar")
+	}
+	if err != nil || file == nil {
+		response.WriteError(w, http.StatusBadRequest, "bad_request", "file is required")
+		return
+	}
+	defer file.Close()
+	data, err := io.ReadAll(file)
+	if err != nil {
+		response.WriteError(w, http.StatusBadRequest, "bad_request", "failed to read file")
+		return
+	}
+	contentType := ""
+	if header != nil {
+		contentType = header.Header.Get("Content-Type")
+	}
+	if contentType == "" || contentType == "application/octet-stream" {
+		contentType = http.DetectContentType(data)
+	}
+	filename := "avatar"
+	if header != nil && header.Filename != "" {
+		filename = header.Filename
+	}
+	chat, err := h.svc.UploadAvatar(r.Context(), chatID, requester, contentType, filename, data)
+	if err != nil {
+		writeChatError(w, err)
+		return
+	}
+	response.WriteOK(w, chat)
+}
+
+// DeleteAvatar удаляет аватар чата.
+// @Summary Удалить аватар чата
+// @Tags chat
+// @Produce json
+// @Security BearerAuth
+// @Param chat_id path string true "id чата"
+// @Success 200 {object} response.APIResponse
+// @Router /chats/{chat_id}/avatar [delete]
+func (h *ChatHandler) DeleteAvatar(w http.ResponseWriter, r *http.Request) {
+	requester := middleware.UserID(r)
+	chatID := chi.URLParam(r, "chat_id")
+	chat, err := h.svc.DeleteAvatar(r.Context(), chatID, requester)
 	if err != nil {
 		writeChatError(w, err)
 		return
@@ -322,7 +473,7 @@ func (h *ChatHandler) Demote(w http.ResponseWriter, r *http.Request) {
 	response.WriteOK(w, map[string]string{"status": "demoted"})
 }
 
-// RemoveParticipant удаляет участника из чата (owner/admin или сам пользователь).
+// RemoveParticipant удаляет участника из чата (owner/admin).
 // @Summary Удалить участника
 // @Tags chat
 // @Produce json
@@ -340,6 +491,177 @@ func (h *ChatHandler) RemoveParticipant(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	response.WriteOK(w, map[string]string{"status": "removed"})
+}
+
+// TransferOwner передаёт владение чатом (только owner).
+// @Summary Передать права владельца
+// @Tags chat
+// @Accept json
+// @Produce json
+// @Security BearerAuth
+// @Param chat_id path string true "id чата"
+// @Param body body object true "поле user_id"
+// @Success 200 {object} response.APIResponse
+// @Router /chats/{chat_id}/transfer-owner [post]
+func (h *ChatHandler) TransferOwner(w http.ResponseWriter, r *http.Request) {
+	requester := middleware.UserID(r)
+	chatID := chi.URLParam(r, "chat_id")
+	var body struct {
+		UserID     string `json:"user_id"`
+		NewOwnerID string `json:"new_owner_id"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		response.WriteError(w, http.StatusBadRequest, "bad_request", "invalid json")
+		return
+	}
+	target := body.UserID
+	if target == "" {
+		target = body.NewOwnerID
+	}
+	if target == "" {
+		response.WriteError(w, http.StatusUnprocessableEntity, "validation_error", "user_id is required")
+		return
+	}
+	chat, err := h.svc.TransferOwner(r.Context(), chatID, requester, target)
+	if err != nil {
+		writeChatError(w, err)
+		return
+	}
+	response.WriteOK(w, chat)
+}
+
+// Pin закрепляет чат для текущего пользователя.
+// @Summary Закрепить чат
+// @Tags chat
+// @Produce json
+// @Security BearerAuth
+// @Param chat_id path string true "id чата"
+// @Success 200 {object} response.APIResponse
+// @Router /chats/{chat_id}/pin [post]
+func (h *ChatHandler) Pin(w http.ResponseWriter, r *http.Request) {
+	userID := middleware.UserID(r)
+	chatID := chi.URLParam(r, "chat_id")
+	chat, err := h.svc.SetPinned(r.Context(), chatID, userID, true)
+	if err != nil {
+		writeChatError(w, err)
+		return
+	}
+	response.WriteOK(w, chat)
+}
+
+// Unpin открепляет чат для текущего пользователя.
+// @Summary Открепить чат
+// @Tags chat
+// @Produce json
+// @Security BearerAuth
+// @Param chat_id path string true "id чата"
+// @Success 200 {object} response.APIResponse
+// @Router /chats/{chat_id}/pin [delete]
+func (h *ChatHandler) Unpin(w http.ResponseWriter, r *http.Request) {
+	userID := middleware.UserID(r)
+	chatID := chi.URLParam(r, "chat_id")
+	chat, err := h.svc.SetPinned(r.Context(), chatID, userID, false)
+	if err != nil {
+		writeChatError(w, err)
+		return
+	}
+	response.WriteOK(w, chat)
+}
+
+// Archive архивирует чат для текущего пользователя.
+// @Summary Архивировать чат
+// @Tags chat
+// @Produce json
+// @Security BearerAuth
+// @Param chat_id path string true "id чата"
+// @Success 200 {object} response.APIResponse
+// @Router /chats/{chat_id}/archive [post]
+func (h *ChatHandler) Archive(w http.ResponseWriter, r *http.Request) {
+	userID := middleware.UserID(r)
+	chatID := chi.URLParam(r, "chat_id")
+	chat, err := h.svc.SetArchived(r.Context(), chatID, userID, true)
+	if err != nil {
+		writeChatError(w, err)
+		return
+	}
+	response.WriteOK(w, chat)
+}
+
+// Unarchive разархивирует чат для текущего пользователя.
+// @Summary Разархивировать чат
+// @Tags chat
+// @Produce json
+// @Security BearerAuth
+// @Param chat_id path string true "id чата"
+// @Success 200 {object} response.APIResponse
+// @Router /chats/{chat_id}/archive [delete]
+func (h *ChatHandler) Unarchive(w http.ResponseWriter, r *http.Request) {
+	userID := middleware.UserID(r)
+	chatID := chi.URLParam(r, "chat_id")
+	chat, err := h.svc.SetArchived(r.Context(), chatID, userID, false)
+	if err != nil {
+		writeChatError(w, err)
+		return
+	}
+	response.WriteOK(w, chat)
+}
+
+// Invite возвращает код приглашения в групповой чат.
+// @Summary Код приглашения чата
+// @Tags chat
+// @Produce json
+// @Security BearerAuth
+// @Param chat_id path string true "id чата"
+// @Success 200 {object} response.APIResponse
+// @Router /chats/{chat_id}/invite [get]
+func (h *ChatHandler) Invite(w http.ResponseWriter, r *http.Request) {
+	userID := middleware.UserID(r)
+	chatID := chi.URLParam(r, "chat_id")
+	code, err := h.svc.EnsureInviteCode(r.Context(), chatID, userID)
+	if err != nil {
+		writeChatError(w, err)
+		return
+	}
+	response.WriteOK(w, map[string]interface{}{
+		"chat_id":     chatID,
+		"invite_code": code,
+		"code":        code,
+	})
+}
+
+// Join добавляет текущего пользователя в групповой чат по коду приглашения.
+// @Summary Вступить в чат по коду
+// @Tags chat
+// @Accept json
+// @Produce json
+// @Security BearerAuth
+// @Param body body domain.JoinChatRequest true "код приглашения"
+// @Success 200 {object} response.APIResponse
+// @Router /chats/join [post]
+func (h *ChatHandler) Join(w http.ResponseWriter, r *http.Request) {
+	userID := middleware.UserID(r)
+	var body struct {
+		InviteCode string `json:"invite_code"`
+		Code       string `json:"code"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		response.WriteError(w, http.StatusBadRequest, "bad_request", "invalid json")
+		return
+	}
+	code := strings.TrimSpace(body.InviteCode)
+	if code == "" {
+		code = strings.TrimSpace(body.Code)
+	}
+	if code == "" {
+		response.WriteError(w, http.StatusUnprocessableEntity, "validation_error", "invite_code is required")
+		return
+	}
+	chat, err := h.svc.JoinByInviteCode(r.Context(), userID, code)
+	if err != nil {
+		writeChatError(w, err)
+		return
+	}
+	response.WriteOK(w, chat)
 }
 
 // Mute заглушает уведомления чата для текущего пользователя.
@@ -379,11 +701,13 @@ func (h *ChatHandler) Unmute(w http.ResponseWriter, r *http.Request) {
 }
 
 func writeChatError(w http.ResponseWriter, err error) {
-	switch err {
-	case chatrepo.ErrNotParticipant:
+	switch {
+	case errors.Is(err, service.ErrForbidden), errors.Is(err, chatrepo.ErrNotParticipant):
 		response.WriteError(w, http.StatusForbidden, "forbidden", err.Error())
-	case chatrepo.ErrChatNotFound:
+	case errors.Is(err, chatrepo.ErrChatNotFound):
 		response.WriteError(w, http.StatusNotFound, "not_found", "chat not found")
+	case errors.Is(err, authrepo.ErrUserNotFound):
+		response.WriteError(w, http.StatusNotFound, "not_found", "user not found")
 	default:
 		response.WriteError(w, http.StatusBadRequest, "bad_request", err.Error())
 	}

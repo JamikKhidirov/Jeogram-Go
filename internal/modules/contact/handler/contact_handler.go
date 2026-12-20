@@ -2,10 +2,13 @@ package handler
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
+	authrepo "github.com/jeogram/messenger/internal/modules/auth/repository"
 	"github.com/jeogram/messenger/internal/modules/contact/domain"
+	contactrepo "github.com/jeogram/messenger/internal/modules/contact/repository"
 	"github.com/jeogram/messenger/internal/modules/contact/service"
 	"github.com/jeogram/messenger/internal/pkg/auth"
 	"github.com/jeogram/messenger/internal/pkg/middleware"
@@ -209,6 +212,10 @@ func (h *ContactHandler) BlockContact(w http.ResponseWriter, r *http.Request) {
 }
 
 func writeContactError(w http.ResponseWriter, err error) {
+	if errors.Is(err, contactrepo.ErrContactNotFound) || errors.Is(err, authrepo.ErrUserNotFound) {
+		response.WriteError(w, http.StatusNotFound, "not_found", err.Error())
+		return
+	}
 	response.WriteError(w, http.StatusBadRequest, "bad_request", err.Error())
 }
 

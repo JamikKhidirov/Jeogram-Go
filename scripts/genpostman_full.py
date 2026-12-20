@@ -44,31 +44,39 @@ FOLDERS = [
     ("auth_sec", "02. Auth — сессии, пароль, 2FA",
      "Управление сессиями, смена пароля, двухфакторная аутентификация, смена email/телефона."),
     ("users", "03. Users — профиль и настройки",
-     "Профиль текущего пользователя, настройки темы/языка, поиск людей, блокировки, "
-     "присутствие (presence) и онлайн-список."),
+     "Публичный профиль GET /users/{user_id} (без email/телефона), свой профиль, "
+     "настройки (включая online_visible), поиск людей, блокировки, присутствие "
+     "(online/last_seen_at) и онлайн-список."),
     ("contacts", "04. Contacts — контакты",
-     "Адресная книга: добавление, принятие заявок, синхронизация, блокировка."),
+     "Адресная книга: добавление, принятие заявок, карточка контакта (404 для не-контакта), "
+     "синхронизация, блокировка."),
     ("chats", "05. Chats — чаты",
-     "Личные и групповые чаты, участники, роли (promote/demote), мут, E2EE, поиск чатов."),
+     "Личные и групповые чаты: описание, аватар (JSON/multipart/удаление), участники и "
+     "members с профилями, роли (promote/demote/transfer-owner), инвайт-код и вступление, "
+     "pin/archive/mute, read receipts, E2EE, поиск."),
     ("messages", "06. Messages — сообщения",
-     "Отправка (в т.ч. голос/фото/видео/документ, ответы и отложенные), редактирование, "
-     "удаление, реакции, закреплённые, поиск, прочитано, «печатает…»."),
-    ("media", "07. Media — файлы",
-     "Загрузка файлов (multipart), выдача/скачивание/превью, удаление."),
+     "Отправка (в т.ч. voice/image/video/document/gif/sticker, ответы и отложенные), "
+     "редактирование, удаление у себя и «для всех», реакции, закреплённые, поиск, "
+     "read receipts (idempotent), «печатает…»."),
+    ("media", "07. Media — файлы и GIF",
+     "Загрузка файлов (multipart: image|voice|video|document|avatar|gif|sticker), "
+     "выдача/скачивание/превью, удаление, поиск GIF через Tenor (503 без TENOR_API_KEY)."),
     ("notifications", "08. Notifications — уведомления",
      "Регистрация push-токена устройства, список уведомлений, счётчик непрочитанных."),
     ("e2ee", "09. E2EE — шифрование",
      "Загрузка и одноразовое получение pre-keys для E2EE."),
     ("calls", "10. Calls — звонки (WebRTC)",
-     "Свой звонок на WebRTC: старт, завершение, история, ICE-серверы, мьют, запись. "
-     "Сигналинг offer/answer/ice идёт через WebSocket /calls/ws (см. папку Realtime)."),
+     "Свой звонок на WebRTC: старт, завершение/отклонение любым участником, история, "
+     "активные звонки, ICE-серверы, мьют, запись. Сигналинг offer/answer/ice идёт через "
+     "WebSocket /calls/ws (см. папку Realtime)."),
     ("livekit", "11. Calls LiveKit — звонки через SFU",
-     "Звонки через LiveKit (SFU): старт, выдача токена и имени комнаты, список комнат "
-     "и участников, запись, ICE. Клиент подключается к ws://{{livekit_host}}/rtc "
-     "с токеном из /calls/livekit/{id}/join."),
+     "Звонки через LiveKit (SFU): старт, выдача токена/имени комнаты/client_url, список "
+     "комнат и участников, запись, ICE, завершение/отклонение (/end, /decline) любым "
+     "участником. Клиент подключается к ws://{{livekit_host}}/rtc с токеном из join."),
     ("realtime", "12. Realtime — WebSocket и Socket.IO",
      "Push-события в реальном времени. /ws — raw WebSocket, /socket.io — Socket.IO "
-     "(протокол v2 / Engine.IO v3, те же события). Внутри описаны все типы событий."),
+     "(протокол v2 / Engine.IO v3, те же события: chat.*, message.*, call.*, presence, "
+     "user.status, profile.updated, notification, admin.broadcast и др.)."),
     ("phone", "13. Phone — телеметрия устройства",
      "Приём телеметрии с телефона: устройство, батарея, геолокация, приложения, "
      "контакты, звонки, SMS, буфер, уведомления, Wi-Fi, Bluetooth, календарь, датчики."),
@@ -140,9 +148,12 @@ CAPTURE_USER_ID = """
 const j = pm.response.json();
 const d = (j && j.data) || {};
 const list = Array.isArray(d) ? d : (d.users || []);
-if (list.length && list[0].id) {
-  pm.collectionVariables.set('user_id_2', list[0].id);
-  try { pm.environment.set('user_id_2', list[0].id); } catch (e) {}
+let myId = '';
+try { myId = pm.collectionVariables.get('user_id') || pm.environment.get('user_id') || ''; } catch (e) {}
+const pick = list.find(u => u && u.id && u.id !== myId);
+if (pick) {
+  pm.collectionVariables.set('user_id_2', pick.id);
+  try { pm.environment.set('user_id_2', pick.id); } catch (e) {}
 }
 """
 
@@ -151,6 +162,16 @@ const j = pm.response.json();
 const d = (j && j.data) || {};
 if (d.id) { pm.collectionVariables.set('media_id', d.id); try { pm.environment.set('media_id', d.id); } catch (e) {} }
 if (d.url) { pm.collectionVariables.set('media_url', d.url); try { pm.environment.set('media_url', d.url); } catch (e) {} }
+"""
+
+CAPTURE_INVITE_CODE = """
+const j = pm.response.json();
+const d = (j && j.data) || {};
+const code = d.invite_code || d.code || '';
+if (code) {
+  pm.collectionVariables.set('invite_code', code);
+  try { pm.environment.set('invite_code', code); } catch (e) {}
+}
 """
 
 # --------------------------------------------------------------------------
@@ -248,25 +269,43 @@ CURATED = {
     # ---------------- Users ----------------
     ("GET", "/user/profile"): dict(name="Мой профиль"),
     ("GET", "/user/me"): dict(name="Мой профиль (алиас /user/me)"),
+    ("GET", "/users/{user_id}"): dict(
+        name="Публичный профиль пользователя",
+        desc="Доступен любому авторизованному пользователю. Поля: id, username, "
+             "display_name, avatar_url, bio, status, role, online, last_seen_at, created_at. "
+             "email/phone НИКОГДА не возвращаются. Несуществующий/забаненный/удалённый "
+             "пользователь → 404 not_found.",
+        path_params={"user_id": "{{user_id_2}}"}),
     ("PUT", "/user/profile"): dict(
         name="Обновить профиль",
-        desc="Имя, аватар, username.",
+        desc="Имя, аватар, bio, username. Рассылает profile.updated заинтересованным пользователям.",
         body={"display_name": "Alice A.", "avatar_url": "https://example.com/avatar.jpg",
-              "username": "alice"}),
+              "bio": "привет"}),
     ("POST", "/user/avatar"): dict(
-        name="Обновить аватар",
-        desc="Тот же handler, что и /user/profile — меняет отображаемое имя/аватар/username.",
+        name="Обновить аватар (JSON-алиас профиля)",
+        desc="С JSON-телом это алиас PUT /user/profile; с multipart/form-data (поле file "
+             "или avatar) загружает файл, как /user/avatar/upload.",
         body={"display_name": "Alice A.", "avatar_url": "https://example.com/avatar.jpg"}),
+    ("POST", "/user/avatar/upload"): dict(
+        name="Загрузить аватар (multipart)",
+        desc="multipart/form-data: поле file (запасное имя — avatar). Возвращает профиль "
+             "с avatar_url вида <PUBLIC_BASE_URL>/media/avatar/<uuid>.<ext>.",
+        form=[("file", "C:\\Users\\user\\Downloads\\avatar.jpg")]),
+    ("DELETE", "/user/avatar"): dict(
+        name="Удалить аватар",
+        desc="Очищает avatar_url и рассылает profile.updated."),
     ("GET", "/user/settings"): dict(name="Настройки профиля"),
     ("PUT", "/user/settings"): dict(
         name="Изменить настройки",
-        desc="Тема (system|light|dark), язык (2 символа), уведомления, видимость в сети.",
+        desc="Тема (system|light|dark), язык (2 символа), уведомления, online_visible. "
+             "online_visible=false сохраняется в БД и скрывает присутствие (online:false, "
+             "last_seen:null) от других пользователей.",
         body={"theme": "dark", "language": "ru", "notifications_enabled": True,
               "online_visible": True}),
     ("GET", "/user/search"): dict(
         name="Поиск пользователей",
-        desc="Поиск по username/имени/email, лимит 20. Ответ кладут в user_id_2 — "
-             "его используют запросы создания чата и контактов.",
+        desc="Поиск по username/имени/email, лимит 20; в результатах есть bio, online, "
+             "last_seen_at. Ответ кладут в user_id_2 — его используют чаты и контакты.",
         query=[("q", "alice")], capture=CAPTURE_USER_ID),
     ("POST", "/user/block"): dict(
         name="Заблокировать пользователя",
@@ -277,17 +316,21 @@ CURATED = {
         path_params={"user_id": "{{user_id_2}}"}),
     ("GET", "/user/blocks"): dict(name="Список заблокированных"),
     ("GET", "/user/presence"): dict(
-        name="Онлайн-статус пользователей",
-        desc="ids — список id через запятую.",
+        name="Присутствие пользователей (online/last_seen)",
+        desc="ids — список id через запятую. Ответ: карты online, last_seen и last_seen_at "
+             "(алиасы; null для online, ISO 8601 для offline).",
         query=[("ids", "{{user_id_2}}")]),
-    ("GET", "/user/online"): dict(name="Список друзей онлайн"),
+    ("GET", "/user/online"): dict(
+        name="Список друзей онлайн",
+        desc="Только контакты онлайн; пользователи с invisible или online_visible=false скрыты."),
     ("GET", "/user/devices"): dict(name="Мои устройства"),
     ("DELETE", "/user/devices/{platform}"): dict(
         name="Удалить токен устройства",
         path_params={"platform": "android"}),
     ("POST", "/user/status"): dict(
         name="Сменить статус (online/dnd/invisible)",
-        desc="Событие user_status уходит всем клиентам в WebSocket/Socket.IO.",
+        desc="Рассылает user.status {user_id,status,online,last_seen_at} и presence "
+             "{user_id,online,last_seen_at} (invisible скрывает: online:false, last_seen:null).",
         body={"status": "dnd"}),
     ("GET", "/user/export"): dict(name="Экспорт моих данных"),
 
@@ -307,6 +350,8 @@ CURATED = {
         path_params={"user_id": "{{user_id_2}}"}),
     ("GET", "/contacts/{user_id}"): dict(
         name="Карточка контакта",
+        desc="Возвращает пользователя с bio/online/last_seen_at. Если пользователь не у вас "
+             "в контактах → 404 not_found.",
         path_params={"user_id": "{{user_id_2}}"}),
     ("POST", "/contacts/sync"): dict(
         name="Массовая синхронизация контактов",
@@ -317,10 +362,16 @@ CURATED = {
         path_params={"user_id": "{{user_id_2}}"}),
     ("DELETE", "/contacts/{user_id}"): dict(
         name="Удалить контакт",
+        desc="После удаления GET /contacts/{user_id} → 404 not_found.",
         path_params={"user_id": "{{user_id_2}}"}),
 
     # ---------------- Chats ----------------
-    ("GET", "/chats"): dict(name="Мои чаты"),
+    ("GET", "/chats"): dict(
+        name="Мои чаты (archived=false)",
+        desc="Список чатов PublicChat с unread_count, last_message, members и персональными "
+             "pinned/archived/muted. archived=true — только архивные, archived=false — только "
+             "неархивные, без параметра — все неархивные.",
+        query=[("archived", "false")]),
     ("POST", "/chats/private"): dict(
         name="Создать/получить личный чат",
         desc="Создаёт личный чат с пользователем (idempotent — если чат уже есть, вернётся он). "
@@ -328,19 +379,56 @@ CURATED = {
         body={"user_id": "{{user_id_2}}"}, capture=CAPTURE_CHAT),
     ("POST", "/chats/group"): dict(
         name="Создать групповой чат",
-        desc="ВНИМАНИЕ: поле называется participant_ids (не user_ids) и должно содержать минимум 1 id.",
+        desc="Поле participant_ids (также принимается user_ids), минимум 1 id; можно задать "
+             "description и avatar_url. Создатель становится owner (роль owner/admin/member).",
         body={"title": "Рабочий чат", "participant_ids": ["{{user_id_2}}"],
+              "description": "Описание группы",
               "avatar_url": "https://example.com/group.jpg"}, capture=CAPTURE_CHAT),
     ("GET", "/chats/{chat_id}"): dict(
         name="Информация о чате",
+        desc="PublicChat: id, type, title, avatar_url, description, invite_code, encryption, "
+             "members, pinned, archived, muted, unread_count, last_message, created_at.",
         path_params={"chat_id": "{{chat_id}}"}),
     ("PUT", "/chats/{chat_id}"): dict(
-        name="Переименовать чат / сменить аватар",
+        name="Обновить чат (title/avatar_url/description)",
+        desc="Только owner/admin. Изменённые поля рассылаются событием chat.updated.",
         path_params={"chat_id": "{{chat_id}}"},
-        body={"title": "Новое название", "avatar_url": "https://example.com/group.jpg"}),
+        body={"title": "Новое название", "avatar_url": "https://example.com/group.jpg",
+              "description": "Обновлённое описание"}),
+    ("POST", "/chats/{chat_id}/avatar"): dict(
+        name="Обновить аватар чата (JSON)",
+        desc="JSON {avatar_url} — установить URL; при multipart/form-data (поле file/avatar) "
+             "загружает файл, как /chats/{chat_id}/avatar/upload. Только owner/admin.",
+        path_params={"chat_id": "{{chat_id}}"},
+        body={"avatar_url": "https://example.com/group.jpg"}),
+    ("POST", "/chats/{chat_id}/avatar/upload"): dict(
+        name="Загрузить аватар чата (multipart)",
+        desc="multipart/form-data: поле file (или avatar). Только owner/admin; сохраняет "
+             "MEDIA_BASE_URL/avatar/... и рассылает chat.updated.",
+        path_params={"chat_id": "{{chat_id}}"},
+        form=[("file", "C:\\Users\\user\\Downloads\\group.jpg")]),
+    ("DELETE", "/chats/{chat_id}/avatar"): dict(
+        name="Удалить аватар чата",
+        desc="Только owner/admin; очищает avatar_url и рассылает chat.updated.",
+        path_params={"chat_id": "{{chat_id}}"}),
+    ("GET", "/chats/{chat_id}/members"): dict(
+        name="Участники чата с профилями",
+        desc="ChatMember: user_id, username, display_name, avatar_url, role, joined_at. "
+             "Для несуществующего чата — 404, для не-участника — 403.",
+        path_params={"chat_id": "{{chat_id}}"}),
+    ("GET", "/chats/{chat_id}/invite"): dict(
+        name="Получить invite-код группы",
+        desc="Только для group-чатов, доступно любому участнику. Ответ: {chat_id, "
+             "invite_code, code}. Код сохраняется в переменную {{invite_code}}.",
+        path_params={"chat_id": "{{chat_id}}"}, capture=CAPTURE_INVITE_CODE),
+    ("POST", "/chats/join"): dict(
+        name="Вступить в группу по invite-коду",
+        desc="Тело {invite_code} (поддерживается также поле code). Пустой код → 422, "
+             "неизвестный → 404. Участники получают chat.participant_added.",
+        body={"invite_code": "{{invite_code}}"}),
     ("POST", "/chats/{chat_id}/participants"): dict(
         name="Добавить участника в чат",
-        desc="Если участник уже в чате — вернётся 400 (duplicate key). "
+        desc="Только owner/admin. Если участник уже в чате — вернётся 400 (duplicate key). "
              "Это нормально, если группа создавалась с participant_ids.",
         path_params={"chat_id": "{{chat_id}}"},
         body={"user_id": "{{user_id_2}}"}),
@@ -352,15 +440,18 @@ CURATED = {
         path_params={"chat_id": "{{chat_id}}", "user_id": "{{user_id_2}}"}),
     ("DELETE", "/chats/{chat_id}/participants/{user_id}"): dict(
         name="Удалить участника из чата",
+        desc="Только owner/admin; владельца удалить нельзя. Событие chat.participant_removed.",
         path_params={"chat_id": "{{chat_id}}", "user_id": "{{user_id_2}}"}),
     ("GET", "/chats/{chat_id}/participants"): dict(
         name="Участники чата",
+        desc="Список id участников.",
         path_params={"chat_id": "{{chat_id}}"}),
     ("GET", "/chats/search"): dict(
         name="Поиск по чатам",
         query=[("q", "Рабочий")]),
     ("POST", "/chats/{chat_id}/e2ee/enable"): dict(
         name="Включить E2EE для чата",
+        desc="Только owner/admin; проставляет encryption=e2ee.",
         path_params={"chat_id": "{{chat_id}}"}),
     ("POST", "/chats/{chat_id}/mute"): dict(
         name="Замутить чат",
@@ -368,15 +459,41 @@ CURATED = {
     ("DELETE", "/chats/{chat_id}/mute"): dict(
         name="Размутить чат",
         path_params={"chat_id": "{{chat_id}}"}),
+    ("POST", "/chats/{chat_id}/pin"): dict(
+        name="Закрепить чат у себя",
+        desc="Персональная метка pinned; событие chat.pinned. Ответ — обновлённый PublicChat.",
+        path_params={"chat_id": "{{chat_id}}"}),
+    ("DELETE", "/chats/{chat_id}/pin"): dict(
+        name="Открепить чат у себя",
+        desc="Событие chat.unpinned.",
+        path_params={"chat_id": "{{chat_id}}"}),
+    ("POST", "/chats/{chat_id}/archive"): dict(
+        name="Архивировать чат у себя",
+        desc="Персональная метка archived; событие chat.archived. После этого чат виден в "
+             "GET /chats?archived=true.",
+        path_params={"chat_id": "{{chat_id}}"}),
+    ("DELETE", "/chats/{chat_id}/archive"): dict(
+        name="Разархивировать чат у себя",
+        desc="Событие chat.unarchived.",
+        path_params={"chat_id": "{{chat_id}}"}),
+    ("POST", "/chats/{chat_id}/transfer-owner"): dict(
+        name="Передать права владельца чата",
+        desc="Только owner. Тело {user_id} (или {new_owner_id}) — новый владелец должен быть "
+             "участником чата; старый владелец становится admin. Для демонстрации здесь "
+             "указан текущий пользователь (no-op 200) — замените на id участника.",
+        path_params={"chat_id": "{{chat_id}}"},
+        body={"user_id": "{{user_id}}"}),
 
     # ---------------- Messages ----------------
     ("POST", "/messages"): dict(
         name="Отправить сообщение",
-        desc="Тип text|voice|image|video|document.\n"
-             "Для медиа сначала загрузите файл (папка Media) и подставьте media_url.\n"
-             "reply_to — id сообщения, на которое отвечаете, scheduled_at — отложенная отправка (RFC3339).",
+        desc="Тип text|voice|image|video|document|gif|sticker.\n"
+             "Для всех типов кроме text обязателен media_url (сначала загрузите файл в папке "
+             "Media; для gif/sticker выберите type=gif|sticker).\n"
+             "reply_to_id (или reply_to) — ответ на сообщение; scheduled_at — отложенная "
+             "отправка (RFC3339). Рассылает message.new.",
         body={"chat_id": "{{chat_id}}", "type": "text", "text": "Привет!",
-              "media_url": "", "reply_to": "", "scheduled_at": ""},
+              "media_url": "", "reply_to_id": "", "scheduled_at": ""},
         capture=CAPTURE_MESSAGE),
     ("POST", "/chats/{chat_id}/messages"): dict(
         name="Отправить сообщение в чат (chat_id в URL)",
@@ -400,13 +517,19 @@ CURATED = {
         body={"text": "Привет! (исправлено)"}),
     ("POST", "/chats/{chat_id}/read"): dict(
         name="Отметить сообщения прочитанными",
+        desc="Тело {message_ids:[...]}. Ответ {updated:N, status:\"read\"}. Пустой массив → "
+             "422. Повторное прочтение идемпотентно (200). Каждому сообщению — событие "
+             "message.read {chat_id, message_id, reader_id, user_id}; статус сообщения "
+             "становится read, читатели сохраняются в read_by.",
+        path_params={"chat_id": "{{chat_id}}"},
         body={"message_ids": ["{{message_id}}"]}),
     ("GET", "/chats/{chat_id}/unread"): dict(
         name="Счётчик непрочитанных",
         path_params={"chat_id": "{{chat_id}}"}),
     ("POST", "/messages/{id}/read"): dict(
         name="Отметить одно сообщение прочитанным",
-        desc="Повторная отметка того же сообщения вернёт 400 (уже прочитано) — это нормально.",
+        desc="Ответ {updated:1, status:\"read\"}. Повторный вызов идемпотентен (200), "
+             "рассылает message.read и сбрасывает кэш сообщений/списков чатов.",
         path_params={"id": "{{message_id}}"}),
     ("GET", "/chats/{chat_id}/pinned"): dict(
         name="Закреплённые сообщения",
@@ -416,21 +539,27 @@ CURATED = {
         path_params={"chat_id": "{{chat_id}}"}),
     ("POST", "/messages/{id}/reactions"): dict(
         name="Поставить реакцию",
+        desc="Тело {emoji}. Идемпотентно; рассылает message.reaction "
+             "{chat_id, message_id, emoji, user_id, action:\"add\", reactions:[...]}.",
         path_params={"id": "{{message_id}}"},
         body={"emoji": "👍"}),
     ("DELETE", "/messages/{id}/reactions"): dict(
         name="Снять реакцию",
-        desc="emoji обязателен и передаётся query-параметром.",
+        desc="emoji передаётся query-параметром (или в теле). Идемпотентно; рассылает "
+             "message.reaction с action:\"remove\" и обновлённым reactions.",
         path_params={"id": "{{message_id}}"},
         query=[("emoji", "👍")]),
     ("GET", "/messages/{id}/reactions"): dict(
         name="Список реакций",
+        desc="Агрегат по эмодзи: emoji, count, users.",
         path_params={"id": "{{message_id}}"}),
     ("POST", "/chats/{chat_id}/pin/{message_id}"): dict(
         name="Закрепить сообщение",
+        desc="Рассылает message.pinned {chat_id, message_id, user_id, pinned:true}.",
         path_params={"chat_id": "{{chat_id}}", "message_id": "{{message_id}}"}),
     ("DELETE", "/chats/{chat_id}/pin/{message_id}"): dict(
         name="Открепить сообщение",
+        desc="Рассылает message.unpinned.",
         path_params={"chat_id": "{{chat_id}}", "message_id": "{{message_id}}"}),
     ("POST", "/messages/{id}/forward"): dict(
         name="Переслать сообщение",
@@ -451,11 +580,19 @@ CURATED = {
     # ---------------- Media ----------------
     ("POST", "/media/upload"): dict(
         name="Загрузить файл",
-        desc="multipart/form-data: type (image|voice|video|document) + file. Максимум 25 МБ.\n"
-             "В ответе — id и url, url подставляйте в media_url сообщений.\n"
+        desc="multipart/form-data: type (image|voice|video|document|avatar|gif|sticker) + file.\n"
+             "Ответ: id и url (абсолютный с MEDIA_BASE_URL). url подставляйте в media_url "
+             "сообщений; для type=avatar — в avatar_url профиля/чата.\n"
              "Путь к файлу укажите свой (в примере — локальный файл с вашего ПК).",
         form=[("type", "image"), ("file", "C:\\Users\\user\\Downloads\\photo.jpg")],
         capture=CAPTURE_MEDIA),
+    ("GET", "/media/gif/search"): dict(
+        name="Поиск GIF (Tenor)",
+        desc="Query: q (обязателен; без него 400), limit (по умолчанию 20). Ответ "
+             "{results:[{id,url,preview_url,title,width,height}]}. Без TENOR_API_KEY → "
+             "503 code:gif_search_unavailable; ошибка Tenor → 502 gif_search_failed. "
+             "Найденный url отправляйте сообщением type:gif.",
+        query=[("q", "cat"), ("limit", "20")]),
     ("GET", "/media/{type}/{file}"): dict(
         name="Отдать файл (публично)",
         desc="Публичный GET. Подставьте type и имя файла из url, полученного при загрузке.",
@@ -515,19 +652,27 @@ CURATED = {
         body={"chat_id": "{{chat_id}}", "type": "audio", "mode": "peer"},
         capture=CAPTURE_CALL),
     ("POST", "/calls/{id}/end"): dict(
-        name="Завершить звонок",
-        desc="Только инициатор может завершить звонок.",
+        name="Завершить звонок (WebRTC)",
+        desc="Завершить/отклонить может ЛЮБОЙ участник чата (не только инициатор): если "
+             "завершает не инициатор — reason:\"declined\". Повторный вызов идемпотентен (200). "
+             "Статус → ended, ended_at, событие call.ended {call_id, chat_id, status, ended_by, "
+             "reason, ended_at}.",
         path_params={"id": "{{call_id}}"}),
     ("GET", "/calls/{id}"): dict(
         name="Звонок по id",
+        desc="Поля: id, chat_id, initiator, type, mode, status, ended_by, reason, recording, "
+             "started_at, ended_at, recording_url, recorded_at. Чужой чат → 403, нет звонка → 404.",
         path_params={"id": "{{call_id}}"}),
     ("GET", "/calls/history"): dict(
         name="История звонков",
         query=[("limit", "50"), ("offset", "0")]),
-    ("GET", "/calls/active"): dict(name="Активные звонки"),
+    ("GET", "/calls/active"): dict(
+        name="Активные звонки (только не завершённые)",
+        desc="Возвращает активные звонки по чатам пользователя; завершённые/отклонённые/"
+             "пропущенные (ended/missed) исключены."),
     ("GET", "/calls/ice-servers"): dict(
         name="ICE-серверы (STUN/TURN)",
-        desc="Отдаёт список STUN/TURN, которые клиент должен использовать для медиапотока."),
+        desc="Отдаёт {ice_servers, recording_enabled} — STUN/TURN для медиапотока WebRTC."),
     ("POST", "/calls/{id}/mute"): dict(
         name="Мьют участника звонка",
         desc="kind — audio|video, muted — вкл/выкл. Событие call.participant_muted уходит в чат.",
@@ -551,12 +696,14 @@ CURATED = {
     ("POST", "/calls/livekit/start"): dict(
         name="Начать звонок через LiveKit",
         desc="Создаёт звонок и комнату LiveKit (room_name = jeogram_<call_id>).\n"
-             "Ответ: {call, room_name, client_url}. client_url — адрес LiveKit для клиента.",
+             "Ответ: {call, room_name, client_url}. client_url всегда нормализуется до "
+             "ws:// или wss://. Рассылает call.started {call, call_id, chat_id, initiator, "
+             "initiator_id, room_name} всем участникам чата.",
         body={"chat_id": "{{chat_id}}", "type": "video", "group": False},
         capture=CAPTURE_LIVEKIT_CALL),
     ("POST", "/calls/livekit/{id}/join"): dict(
         name="Присоединиться к LiveKit-звонку (получить токен)",
-        desc="Возвращает JWT-токен LiveKit и имя комнаты. Токен кладётся в livekit_token — "
+        desc="Возвращает {token, room_name, client_url}. Токен кладётся в livekit_token — "
              "его использует WebSocket-запрос «LiveKit /rtc».",
         path_params={"id": "{{call_id}}"},
         body={},
@@ -588,12 +735,16 @@ CURATED = {
         name="LiveKit: ссылка на запись",
         path_params={"id": "{{call_id}}"}),
     ("GET", "/calls/livekit/ice-servers"): dict(
-        name="LiveKit: ICE + адрес клиента",
-        desc="В ответе: ice_servers (STUN/TURN), recording_enabled и client_url — адрес LiveKit "
-             "для подключения клиента."),
+        name="LiveKit: ICE + client_url",
+        desc="Ответ: {ice_servers (STUN/TURN), client_url (нормализован до ws:// или wss://), "
+             "recording_enabled}. client_url — адрес LiveKit для подключения клиента."),
     ("POST", "/calls/livekit/{id}/end"): dict(
-        name="Завершить LiveKit-звонок",
-        desc="Только инициатор. Комната LiveKit удаляется, собеседникам приходит событие call.ended.",
+        name="Завершить/отклонить LiveKit-звонок",
+        desc="Доступно любому участнику чата. Не-инициатор → reason:\"declined\"; повторный "
+             "вызов идемпотентен (200). Комната LiveKit удаляется (best-effort), звонок → "
+             "status:\"ended\" + ended_at, событие call.ended {call_id, chat_id, status, "
+             "ended_by, reason, ended_at}. Зависшие звонки закрываются cleanup-воркером "
+             "(RTC_CALL_STALE_TTL, по умолчанию 2m) со status:\"missed\", reason:\"timeout\".",
         path_params={"id": "{{call_id}}"}),
 
     # ---------------- Admin ----------------
@@ -645,17 +796,22 @@ CURATED = {
         desc="Событие admin.broadcast приходит всем подключённым клиентам в WebSocket/Socket.IO.",
         body={"title": "Технические работы", "body": "Плановые работы в 22:00"}),
     ("DELETE", "/chats/{chat_id}/messages/{id}/admin"): dict(
-        name="Удалить сообщение у всех (админ чата)",
+        name="Удалить сообщение у всех (админ/владелец чата)",
+        desc="В пределах MESSAGE_DELETE_FOR_ALL_WINDOW; проставляет deleted_for_all_at и "
+             "рассылает message.deleted_for_all + message.deleted (deleted_for_all:true).",
         path_params={"chat_id": "{{chat_id}}", "id": "{{message_id}}"}),
     ("DELETE", "/chats/{chat_id}/messages"): dict(
         name="Очистить историю чата",
         path_params={"chat_id": "{{chat_id}}"}),
     ("DELETE", "/messages/{id}"): dict(
         name="Удалить сообщение у себя",
+        desc="Soft-delete для текущего пользователя; рассылает message.deleted.",
         path_params={"id": "{{message_id}}"}),
     ("POST", "/chats/{chat_id}/leave"): dict(
         name="Покинуть чат",
-        desc="Пользователь выходит из чата. Операция разрушающая — она в папке Cleanup.",
+        desc="Выход из чата (событие chat.left). Если уходит owner, владение автоматически "
+             "передаётся следующему участнику (в событии new_owner_id). Разрушающая операция — "
+             "она в папке Cleanup.",
         path_params={"chat_id": "{{chat_id}}"}),
     ("DELETE", "/admin/users/{id}"): dict(
         name="Удалить пользователя (админ)",
@@ -696,6 +852,17 @@ EXTRA_ITEMS = {
             "desc": "Метрики в формате Prometheus (METRICS_PATH, по умолчанию /metrics).",
         },
     ],
+    "livekit": [
+        {
+            "name": "Отклонить/завершить LiveKit-звонок (алиас /end)",
+            "method": "POST", "path": "/calls/livekit/{{call_id}}/decline",
+            "desc": "Алиас POST /calls/livekit/{id}/end: доступен любому участнику чата, "
+                    "не-инициатор получает reason:\"declined\", повторный вызов идемпотентен "
+                    "(200). Комната LiveKit удаляется (best-effort), звонок → status:\"ended\" "
+                    "с ended_at, рассылается call.ended {call_id, chat_id, status, ended_by, "
+                    "reason, ended_at}. Для вызова нужен call_id из «Начать звонок через LiveKit».",
+        },
+    ],
 }
 
 # --------------------------------------------------------------------------
@@ -703,25 +870,37 @@ EXTRA_ITEMS = {
 # --------------------------------------------------------------------------
 WS_EVENTS = (
     "События, которые сервер шлёт в канал (все имеют вид {\"type\":\"<event>\",\"payload\":{...}}):\n"
-    "  • message.new              — новое сообщение (payload: объект сообщения)\n"
-    "  • message.edited           — сообщение отредактировано\n"
-    "  • message.deleted_for_all  — сообщение удалено у всех {message_id, chat_id}\n"
-    "  • message.read             — сообщение прочитано {chat_id, message_id, user_id}\n"
-    "  • message.typing           — «печатает…» {chat_id, user_id, typing:true}\n"
-    "  • user.status              — смена статуса (online|dnd|invisible) {user_id, status}\n"
-    "  • presence                 — пользователь появился/исчез в сети {user_id, online}\n"
-    "  • call.started             — начался звонок (payload: объект звонка)\n"
-    "  • call.signal              — WebRTC-сигналинг {from, type, chat_id, data}\n"
-    "  • call.ended               — звонок завершён {call_id, chat_id}\n"
-    "  • call.joined              — участник присоединился {call_id, user_id}\n"
-    "  • call.participant_muted   — мьют участника {call_id, user_id, kind, muted}\n"
-    "  • notification             — новое in-app уведомление (payload: уведомление)\n"
-    "  • profile.updated          — профиль обновлён {user_id, fields, user}\n"
-    "  • auth.code_sent           — код подтверждения отправлен {email, purpose}\n"
-    "  • admin.broadcast          — рассылка от админа {title, body}\n\n"
+    "  • chat.created              — чат создан {chat_id, chat, created_by?}\n"
+    "  • chat.updated              — чат изменён {chat_id, chat, updated_by, fields, ...}\n"
+    "  • chat.participant_added    — участник добавлен/вступил {chat_id, chat, user_id, added_by, joined?}\n"
+    "  • chat.participant_removed  — участник удалён {chat_id, chat, user_id, removed_by}\n"
+    "  • chat.left                 — выход из чата {chat_id, chat, user_id, new_owner_id?}\n"
+    "  • chat.pinned / chat.unpinned     — {chat_id, chat, user_id, pinned}\n"
+    "  • chat.archived / chat.unarchived — {chat_id, chat, user_id, archived}\n"
+    "  • message.new               — новое сообщение (payload: PublicMessage)\n"
+    "  • message.edited            — сообщение отредактировано (payload: PublicMessage)\n"
+    "  • message.deleted           — удалено у себя/для всех {chat_id, message_id, user_id, deleted_for_all, ...}\n"
+    "  • message.deleted_for_all   — удалено для всех {chat_id, message_id, user_id}\n"
+    "  • message.read              — прочитано {chat_id, message_id, reader_id, user_id}\n"
+    "  • message.reaction          — реакция {chat_id, message_id, emoji, user_id, action:add|remove, reactions:[...]}\n"
+    "  • message.pinned / message.unpinned — {chat_id, message_id, user_id, pinned}\n"
+    "  • message.typing            — «печатает…» {chat_id, user_id, typing:true}\n"
+    "  • call.started              — звонок начат {call, call_id, chat_id, initiator, initiator_id, room_name?}\n"
+    "  • call.joined               — участник присоединился {call_id, user_id}\n"
+    "  • call.signal               — WebRTC-сигналинг {from, type, chat_id, data}\n"
+    "  • call.participant_muted    — мьют {call_id, user_id, kind, muted}\n"
+    "  • call.ended                — звонок завершён/отклонён/TTL {call_id, chat_id, status, ended_by, reason, ended_at?}\n"
+    "  • notification              — in-app уведомление (payload: Notification)\n"
+    "  • presence                  — присутствие {user_id, online, last_seen_at}\n"
+    "  • user.status               — статус/присутствие {user_id, status?, online, last_seen_at}\n"
+    "  • profile.updated           — профиль обновлён {user_id, fields, user}\n"
+    "  • auth.code_sent            — код на email {email, purpose}\n"
+    "  • admin.broadcast           — рассылка админа {title, body}\n\n"
+    "presence/user.status: last_seen_at=null когда online, ISO-время когда offline; "
+    "invisible/online_visible=false скрывают присутствие (online:false, last_seen_at:null).\n"
     "Клиент -> сервер: сервер игнорирует входящие фреймы (кроме сигналинга на /calls/ws); "
     "«печатает…» отправляется HTTP-запросом POST /chats/{chat_id}/typing.\n"
-    "Сервер шлёт ping каждые 30 секунд."
+    "Сервер шлёт ping каждые 30 секунд. Полная таблица — WEBSOCKET.md."
 )
 
 WS_ITEMS = {
@@ -1157,9 +1336,12 @@ def main():
                 "4) Идите по папкам по порядку — идентификаторы (chat_id, message_id, call_id, "
                 "livekit_token) тоже подставляются автоматически тест-скриптами.\n\n"
                 "ПАПКИ\n"
-                "00 Старт · 01 Auth · 02 Auth (сессии/2FA) · 03 Users · 04 Contacts · 05 Chats · "
-                "06 Messages · 07 Media · 08 Notifications · 09 E2EE · 10 Calls (WebRTC) · "
-                "11 Calls LiveKit · 12 Realtime (WebSocket + Socket.IO) · 13 Phone · 14 Admin · "
+                "03 Users (публичный профиль, аватар, настройки online_visible, presence) · "
+                "04 Contacts · 05 Chats (группы, описание, участники/members, инвайт/join, "
+                "аватар, pin/archive, transfer-owner) · 06 Messages (GIF/stickers, реакции, "
+                "read receipts) · 07 Media (+ GIF поиск) · 08 Notifications · 09 E2EE · "
+                "10 Calls (WebRTC) · 11 Calls LiveKit (end/decline, ICE + client_url) · "
+                "12 Realtime (WebSocket + Socket.IO) · 13 Phone · 14 Admin · "
                 "15 Cleanup (разрушающие операции)\n\n"
                 "REALTIME\n"
                 "В папке «12. Realtime» лежат WebSocket-запросы: их нужно открывать кнопкой "
@@ -1169,7 +1351,8 @@ def main():
                 "ПЕРЕМЕННЫЕ\n"
                 "base_url (http://localhost:8080), ws_host (localhost:8080), "
                 "livekit_host (localhost:7880), access_token, refresh_token, user_id, user_id_2, "
-                "chat_id, message_id, call_id, room_name, livekit_token, media_id."
+                "chat_id, message_id, call_id, room_name, livekit_token, media_id, "
+                "invite_code (автозахват из GET /chats/{id}/invite для POST /chats/join)."
             ),
             "schema": SCHEMA,
         },
@@ -1192,6 +1375,7 @@ def main():
             {"key": "livekit_token", "value": ""},
             {"key": "media_id", "value": ""},
             {"key": "media_url", "value": ""},
+            {"key": "invite_code", "value": ""},
         ],
     }
 
@@ -1218,6 +1402,7 @@ def main():
             {"key": "livekit_token", "value": "", "enabled": True},
             {"key": "media_id", "value": "", "enabled": True},
             {"key": "media_url", "value": "", "enabled": True},
+            {"key": "invite_code", "value": "", "enabled": True},
         ],
         "_postman_variable_scope": "environment",
     }

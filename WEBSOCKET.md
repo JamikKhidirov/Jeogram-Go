@@ -166,19 +166,29 @@ ws.on("message", (data) => {
 
 | Событие | Когда приходит | Содержимое `payload` |
 |---------|---------------|----------------------|
+| `chat.created` | Создан личный или групповой чат | `{ chat_id, chat, created_by? }` (`chat` — снимок `PublicChat` для получателя) |
+| `chat.updated` | Изменены название/аватар/описание/E2EE/роль/владелец/mute/invite_code | `{ chat_id, chat, updated_by, fields: [...], ... }` (доп. поля: `user_id`, `role`, `owner_id`, `muted`, `invite_code`) |
+| `chat.participant_added` | Участник добавлен в группу или вступил по коду | `{ chat_id, chat, user_id, added_by, joined? }` |
+| `chat.participant_removed` | Участник удалён из группы | `{ chat_id, chat, user_id, removed_by }` |
+| `chat.left` | Пользователь вышел из чата (при передаче прав — `new_owner_id`) | `{ chat_id, chat, user_id, new_owner_id? }` |
+| `chat.pinned` / `chat.unpinned` | Чат закреплён/откреплён у пользователя | `{ chat_id, chat, user_id, pinned }` |
+| `chat.archived` / `chat.unarchived` | Чат архивирован/разархивирован у пользователя | `{ chat_id, chat, user_id, archived }` |
 | `message.new` | Новое сообщение в чате | `PublicMessage` объект |
 | `message.edited` | Сообщение отредактировано | `PublicMessage` объект |
-| `message.deleted_for_all` | Сообщение удалено «для всех» | `{ message_id, chat_id }` |
-| `message.read` | Сообщение прочитано | `{ chat_id, message_id, user_id }` |
+| `message.deleted` | Сообщение удалено (у себя или «для всех») | `{ chat_id, message_id, user_id, deleted_for_all, deleted_at?, deleted_for_all_at? }` |
+| `message.deleted_for_all` | Сообщение удалено «для всех» | `{ chat_id, message_id, user_id }` (+ дублирующее `message.deleted` с `deleted_for_all: true`) |
+| `message.read` | Сообщение прочитано (receipt) | `{ chat_id, message_id, user_id, reader_id }` (`reader_id = user_id`) |
+| `message.reaction` | Реакция добавлена/убрана | `{ chat_id, message_id, emoji, user_id, action: "add"\|"remove", reactions: [...] }` |
+| `message.pinned` / `message.unpinned` | Сообщение закреплено/откреплено | `{ chat_id, message_id, user_id, pinned }` |
 | `message.typing` | Кто-то печатает в чате | `{ chat_id, user_id, typing: true }` |
-| `call.started` | Начат аудио/видео звонок | `{ call_id, chat_id, room_name, type, initiator }` |
+| `call.started` | Начат аудио/видео звонок (LiveKit или WebRTC) | `{ call, call_id, chat_id, initiator, initiator_id, room_name? }` (`room_name` — для LiveKit) |
 | `call.joined` | Участник присоединился к звонку | `{ call_id, user_id }` |
 | `call.signal` | WebRTC/SDP сигнал звонка | `{ from, type, chat_id, data }` |
-| `call.ended` | Звонок завершён | `{ call_id, chat_id }` |
+| `call.ended` | Звонок завершён/отклонён/истёк по TTL | `{ call_id, chat_id, status, ended_by, reason, ended_at? }` |
 | `call.participant_muted` | Участник отключил микрофон/камеру | `{ call_id, user_id, kind, muted }` |
 | `notification` | Новое in-app уведомление | `Notification` объект |
-| `presence` | Изменение онлайн-статуса пользователя | `{ user_id, online }` |
-| `user.status` | Изменение статуса (online/dnd/invisible) | `{ user_id, status }` |
+| `presence` | Изменение онлайн-присутствия | `{ user_id, online, last_seen_at }` (`last_seen_at: null` при online; скрывается при `invisible`/`online_visible=false`) |
+| `user.status` | Смена статуса (`POST /user/status`) или присутствия (presence-hook) | `{ user_id, status?, online, last_seen_at }` (`status` есть только у `POST /user/status`: `online\|dnd\|invisible`) |
 | `admin.broadcast` | Рассылка от администратора | `{ title, body }` |
 | `auth.code_sent` | Код подтверждения отправлен на email | `{ email, purpose }` |
 | `profile.updated` | Профиль пользователя обновлён | `{ user_id, fields, user }` |
@@ -198,13 +208,22 @@ ws.on("message", (data) => {
 | Действие | HTTP-запрос | Событие в `/ws` |
 |----------|-------------|-----------------|
 | «Печатает…» | `POST /chats/{chat_id}/typing` | `message.typing` |
-| Отметить прочитанным | `POST /chats/{chat_id}/read` | `message.read` |
-| Отправить сообщение | `POST /messages` | `message.new` |
-| Редактировать сообщение | `PUT /messages/{id}` (см. Swagger) | `message.edited` |
-| Удалить «для всех» | `DELETE /chats/{chat_id}/messages/{id}/admin` | `message.deleted_for_all` |
+| Отметить прочитанным | `POST /chats/{chat_id}/read` или `POST /messages/{id}/read` | `message.read` |
+| Отправить сообщение | `POST /messages` / `POST /chats/{chat_id}/messages` | `message.new` |
+| Редактировать сообщение | `PUT /messages/{id}` | `message.edited` |
+| Удалить у себя | `DELETE /messages/{id}` | `message.deleted` |
+| Удалить «для всех» | `DELETE /chats/{chat_id}/messages/{id}/admin` | `message.deleted_for_all` + `message.deleted` |
+| Реакция | `POST /messages/{id}/reactions` / `DELETE ...?emoji=` | `message.reaction` |
+| Закрепить/открепить сообщение | `POST`/`DELETE /chats/{chat_id}/pin/{message_id}` | `message.pinned` / `message.unpinned` |
+| Создать чат | `POST /chats/private`, `POST /chats/group` | `chat.created` |
+| Обновить чат | `PUT /chats/{chat_id}`, аватар, E2EE, роли, invite, mute | `chat.updated` |
+| Добавить/удалить участника | `POST /chats/{chat_id}/participants`, `DELETE .../participants/{user_id}`, `POST /chats/join` | `chat.participant_added` / `chat.participant_removed` |
+| Выйти из чата | `POST /chats/{chat_id}/leave` | `chat.left` |
+| Закрепить/архивировать чат | `POST /chats/{chat_id}/pin`, `POST /chats/{chat_id}/archive` и `DELETE`-варианты | `chat.pinned`/`chat.unpinned`, `chat.archived`/`chat.unarchived` |
 | Начать звонок | `POST /calls` или `POST /calls/livekit/start` | `call.started` |
-| Завершить звонок | `POST /calls/{id}/end` | `call.ended` |
+| Завершить/отклонить звонок | `POST /calls/{id}/end`, `POST /calls/livekit/{id}/end` или `/decline` | `call.ended` |
 | Сменить статус | `POST /user/status` | `user.status` |
+| Обновить профиль/аватар | `PUT /user/profile`, `POST /user/avatar`, `POST /user/avatar/upload`, `DELETE /user/avatar` | `profile.updated` |
 
 Единственный WebSocket, который **принимает** сообщения от клиента, — это
 `/calls/ws` (WebRTC-сигналинг). Формат кадра:
@@ -268,12 +287,12 @@ ws.on("message", (data) => {
 
 ## 6. Редактирование профиля (через WebSocket)
 
-При обновлении профиля через HTTP (`PUT /user/profile` или `POST /user/avatar`) сервер рассылает событие `profile.updated` всем подключённым устройствам пользователя:
+При обновлении профиля через HTTP (`PUT /user/profile`, `POST /user/avatar`, `POST /user/avatar/upload`, `DELETE /user/avatar`) сервер рассылает событие `profile.updated` заинтересованным пользователям (сам пользователь, его контакты и собеседники по чатам):
 
 ```json
 {
   "type": "profile.updated",
-  "payload": { "user_id": "<uuid>", "fields": ["username", "avatar_url"] }
+  "payload": { "user_id": "<uuid>", "fields": ["username", "avatar_url"], "user": { "id": "<uuid>", "...": "..." } }
 }
 ```
 
@@ -286,19 +305,20 @@ ws.on("message", (data) => {
 ### Создание звонка
 
 1. Клиент отправляет `POST /calls/livekit/start` (или `POST /calls` для WebRTC)
-2. Сервер создаёт звонок в базе данных (PostgreSQL)
-3. Через LiveKit создаётся комната для аудио/видео звонка
+2. Сервер создаёт звонок в базе данных (PostgreSQL) со статусом `active`
+3. Через LiveKit создаётся комната для аудио/видео звонка (`jeogram_<call_id>`)
 4. Через WebSocket всем участникам чата приходит событие `call.started`:
 
 ```json
 {
   "type": "call.started",
   "payload": {
+    "call": { "id": "<uuid>", "chat_id": "<uuid>", "status": "active", "...": "..." },
     "call_id": "<uuid>",
     "chat_id": "<uuid>",
-    "room_name": "jeogram_<call_id>",
-    "type": "video",
-    "initiator": "<user_id>"
+    "initiator": "<user_id>",
+    "initiator_id": "<user_id>",
+    "room_name": "jeogram_<call_id>"
   }
 }
 ```
@@ -318,11 +338,28 @@ ws.on("message", (data) => {
 2. Сервер возвращает LiveKit JWT-токен и имя комнаты
 3. Клиент подключается к LiveKit комнате для аудио/видео связи
 
-### Завершение звонка
+### Завершение и отклонение звонка
 
-1. Инициатор вызывает `POST /calls/livekit/{id}/end`
-2. Сервер удаляет LiveKit комнату и завершает звонок в БД
-3. Через WebSocket рассылается `call.ended`
+1. Завершить/отклонить звонок может **любой участник чата**:
+   `POST /calls/livekit/{id}/end`, `POST /calls/livekit/{id}/decline` (алиас) или `POST /calls/{id}/end`
+2. Если завершает не инициатор, звонок получает `reason: "declined"`. Повторный вызов идемпотентен (200).
+3. Сервер удаляет LiveKit-комнату (best-effort), переводит звонок в `status: "ended"` с `ended_at` и рассылает `call.ended`:
+
+```json
+{
+  "type": "call.ended",
+  "payload": {
+    "call_id": "<uuid>",
+    "chat_id": "<uuid>",
+    "status": "ended",
+    "ended_by": "<user_id>",
+    "reason": "ended",
+    "ended_at": "2026-01-01T12:00:00Z"
+  }
+}
+```
+
+Фоновый cleanup переводит зависшие звонки без активности в `missed` (`reason: "timeout"`) и тоже шлёт `call.ended` (`RTC_CALL_STALE_TTL`, по умолчанию `2m`).
 
 ### Мьют микрофона/камеры
 
@@ -488,8 +525,10 @@ ws://localhost:8080/socket.io/?token=<access_token>&EIO=3&transport=websocket
 ws://{{livekit_host}}/rtc?access_token=<livekit_token>&autoSubscribe=1
 ```
 
-Токен и имя комнаты берутся из `POST /calls/livekit/{id}/join`
-(`token`, `room_name`, `client_url`). В Postman это запросы в папке
+Токен, имя комнаты и `client_url` берутся из `POST /calls/livekit/{id}/join`
+(ответ: `{ token, room_name, client_url }`). `client_url` всегда нормализуется
+до `ws://` или `wss://`; тот же адрес отдаёт `GET /calls/livekit/ice-servers`
+вместе с `ice_servers` и `recording_enabled`. В Postman это запросы в папке
 `11. Calls LiveKit` и WebSocket `LiveKit /rtc` в папке `12. Realtime`.
 
 ---

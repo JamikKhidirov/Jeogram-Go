@@ -3,11 +3,13 @@ package livekit
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jeogram/messenger/internal/modules/calls/domain"
+	callrepo "github.com/jeogram/messenger/internal/modules/calls/repository"
 	"github.com/jeogram/messenger/internal/pkg/auth"
 	"github.com/jeogram/messenger/internal/pkg/cache"
 	"github.com/jeogram/messenger/internal/pkg/middleware"
@@ -33,6 +35,7 @@ func NewHandler(svc *Service, jwt *auth.JWT, redis *cache.Redis, hub *ws.Hub) *H
 func (h *Handler) RegisterRoutes(r chi.Router) {
 	r.With(middleware.JWTAuth(h.jwt)).Post("/calls/livekit/start", h.Start)
 	r.With(middleware.JWTAuth(h.jwt)).Post("/calls/livekit/{id}/end", h.End)
+	r.With(middleware.JWTAuth(h.jwt)).Post("/calls/livekit/{id}/decline", h.End)
 	r.With(middleware.JWTAuth(h.jwt)).Post("/calls/livekit/{id}/join", h.Join)
 	r.With(middleware.JWTAuth(h.jwt)).Get("/calls/livekit/{id}/token", h.GetToken)
 	r.With(middleware.JWTAuth(h.jwt)).Get("/calls/livekit/{id}/participants", h.ListParticipants)
@@ -71,7 +74,7 @@ func (h *Handler) Start(w http.ResponseWriter, r *http.Request) {
 	}
 	call, roomName, err := h.svc.CreateCallWithLiveKit(r.Context(), userID, req.ChatID, domain.CallType(req.Type), req.Group)
 	if err != nil {
-		if err == domain.ErrForbidden {
+		if errors.Is(err, domain.ErrForbidden) {
 			response.WriteError(w, http.StatusForbidden, "forbidden", err.Error())
 			return
 		}
@@ -82,7 +85,16 @@ func (h *Handler) Start(w http.ResponseWriter, r *http.Request) {
 		data, _ := json.Marshal(call)
 		_ = h.redis.Set(r.Context(), "call:"+call.ID, string(data), 24*time.Hour)
 	}
-	h.broadcastToChat(r.Context(), call.ChatID, "call.started", map[string]interface{}{"call": call, "room_name": roomName})
+	if h.svc.broadcaster == nil {
+		h.broadcastToChat(r.Context(), call.ChatID, "call.started", map[string]interface{}{
+			"call":         call,
+			"call_id":      call.ID,
+			"chat_id":      call.ChatID,
+			"initiator":    call.Initiator,
+			"initiator_id": call.Initiator,
+			"room_name":    roomName,
+		})
+	}
 	response.WriteCreated(w, map[string]interface{}{"call": call, "room_name": roomName, "client_url": h.svc.ClientURL()})
 }
 
@@ -97,22 +109,36 @@ func (h *Handler) Start(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) End(w http.ResponseWriter, r *http.Request) {
 	userID := middleware.UserID(r)
 	id := chi.URLParam(r, "id")
-	if err := h.svc.EndCallWithLiveKit(r.Context(), id, userID); err != nil {
-		if err == domain.ErrForbidden {
+	call, err := h.svc.EndCallDetails(r.Context(), id, userID)
+	if err != nil {
+		switch {
+		case errors.Is(err, domain.ErrForbidden):
 			response.WriteError(w, http.StatusForbidden, "forbidden", err.Error())
-			return
+		case errors.Is(err, callrepo.ErrCallNotFound):
+			response.WriteError(w, http.StatusNotFound, "not_found", "call not found")
+		default:
+			response.WriteError(w, http.StatusInternalServerError, "internal_error", err.Error())
 		}
-		response.WriteError(w, http.StatusNotFound, "not_found", "call not found")
 		return
 	}
 	if h.redis != nil {
 		_ = h.redis.Del(r.Context(), "call:"+id)
 	}
-	call, _ := h.svc.repo.Get(r.Context(), id)
-	if call != nil {
-		h.broadcastToChat(r.Context(), call.ChatID, "call.ended", map[string]interface{}{"call_id": id})
+	payload := map[string]interface{}{
+		"id":       call.ID,
+		"call_id":  call.ID,
+		"chat_id":  call.ChatID,
+		"status":   string(call.Status),
+		"ended_by": call.EndedBy,
+		"reason":   call.EndReason,
 	}
-	response.WriteOK(w, map[string]string{"status": "ended"})
+	if call.EndedAt != nil {
+		payload["ended_at"] = call.EndedAt.UTC().Format(time.RFC3339)
+	}
+	if h.svc.broadcaster == nil {
+		h.broadcastToChat(r.Context(), call.ChatID, "call.ended", payload)
+	}
+	response.WriteOK(w, payload)
 }
 
 // Join adds a participant to a LiveKit group call and returns a token.
@@ -128,7 +154,7 @@ func (h *Handler) Join(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	token, roomName, err := h.svc.JoinRoom(r.Context(), id, userID)
 	if err != nil {
-		if err == domain.ErrForbidden {
+		if errors.Is(err, domain.ErrForbidden) {
 			response.WriteError(w, http.StatusForbidden, "forbidden", err.Error())
 			return
 		}
@@ -159,6 +185,10 @@ func (h *Handler) GetToken(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	token, roomName, err := h.svc.JoinRoom(r.Context(), id, userID)
 	if err != nil {
+		if errors.Is(err, domain.ErrForbidden) {
+			response.WriteError(w, http.StatusForbidden, "forbidden", err.Error())
+			return
+		}
 		response.WriteError(w, http.StatusNotFound, "not_found", "call not found")
 		return
 	}
@@ -178,13 +208,19 @@ func (h *Handler) GetToken(w http.ResponseWriter, r *http.Request) {
 // @Success 200 {object} response.APIResponse
 // @Router /calls/livekit/{id}/participants [get]
 func (h *Handler) ListParticipants(w http.ResponseWriter, r *http.Request) {
+	userID := middleware.UserID(r)
 	id := chi.URLParam(r, "id")
-	_, err := h.svc.repo.Get(r.Context(), id)
+	call, err := h.svc.repo.Get(r.Context(), id)
 	if err != nil {
 		response.WriteError(w, http.StatusNotFound, "not_found", "call not found")
 		return
 	}
-	roomName := "jeogram_" + id
+	ok, err := h.svc.chats.IsParticipant(r.Context(), call.ChatID, userID)
+	if err != nil || !ok {
+		response.WriteError(w, http.StatusForbidden, "forbidden", "forbidden")
+		return
+	}
+	roomName := h.svc.RoomName(id)
 	participants, err := h.svc.ListParticipants(r.Context(), roomName)
 	if err != nil {
 		response.WriteError(w, http.StatusInternalServerError, "internal_error", err.Error())
@@ -212,13 +248,19 @@ func (h *Handler) ListParticipants(w http.ResponseWriter, r *http.Request) {
 // @Success 200 {object} response.APIResponse
 // @Router /calls/livekit/{id}/record/start [post]
 func (h *Handler) StartRecording(w http.ResponseWriter, r *http.Request) {
+	userID := middleware.UserID(r)
 	id := chi.URLParam(r, "id")
 	call, err := h.svc.repo.Get(r.Context(), id)
 	if err != nil {
 		response.WriteError(w, http.StatusNotFound, "not_found", "call not found")
 		return
 	}
-	if err := h.svc.StartRecording(r.Context(), "jeogram_"+id); err != nil {
+	ok, err := h.svc.chats.IsParticipant(r.Context(), call.ChatID, userID)
+	if err != nil || !ok {
+		response.WriteError(w, http.StatusForbidden, "forbidden", "forbidden")
+		return
+	}
+	if err := h.svc.StartRecording(r.Context(), h.svc.RoomName(id)); err != nil {
 		response.WriteError(w, http.StatusInternalServerError, "internal_error", err.Error())
 		return
 	}
@@ -236,13 +278,19 @@ func (h *Handler) StartRecording(w http.ResponseWriter, r *http.Request) {
 // @Success 200 {object} response.APIResponse
 // @Router /calls/livekit/{id}/record/stop [post]
 func (h *Handler) StopRecording(w http.ResponseWriter, r *http.Request) {
+	userID := middleware.UserID(r)
 	id := chi.URLParam(r, "id")
 	call, err := h.svc.repo.Get(r.Context(), id)
 	if err != nil {
 		response.WriteError(w, http.StatusNotFound, "not_found", "call not found")
 		return
 	}
-	url, err := h.svc.StopRecording(r.Context(), "jeogram_"+id)
+	ok, err := h.svc.chats.IsParticipant(r.Context(), call.ChatID, userID)
+	if err != nil || !ok {
+		response.WriteError(w, http.StatusForbidden, "forbidden", "forbidden")
+		return
+	}
+	url, err := h.svc.StopRecording(r.Context(), h.svc.RoomName(id))
 	if err != nil {
 		response.WriteError(w, http.StatusInternalServerError, "internal_error", err.Error())
 		return
@@ -265,10 +313,16 @@ func (h *Handler) StopRecording(w http.ResponseWriter, r *http.Request) {
 // @Success 200 {object} response.APIResponse
 // @Router /calls/livekit/{id}/recording [get]
 func (h *Handler) GetRecording(w http.ResponseWriter, r *http.Request) {
+	userID := middleware.UserID(r)
 	id := chi.URLParam(r, "id")
 	call, err := h.svc.repo.Get(r.Context(), id)
 	if err != nil {
 		response.WriteError(w, http.StatusNotFound, "not_found", "call not found")
+		return
+	}
+	ok, err := h.svc.chats.IsParticipant(r.Context(), call.ChatID, userID)
+	if err != nil || !ok {
+		response.WriteError(w, http.StatusForbidden, "forbidden", "forbidden")
 		return
 	}
 	url := call.RecordingURL
@@ -338,8 +392,12 @@ func (h *Handler) Mute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ok, err := h.svc.chats.IsParticipant(r.Context(), call.ChatID, userID)
-	if err != nil || !ok {
-		response.WriteError(w, http.StatusForbidden, "forbidden", err.Error())
+	if err != nil {
+		response.WriteError(w, http.StatusInternalServerError, "internal_error", err.Error())
+		return
+	}
+	if !ok {
+		response.WriteError(w, http.StatusForbidden, "forbidden", "forbidden")
 		return
 	}
 	h.broadcastToChat(r.Context(), call.ChatID, "call.participant_muted", map[string]interface{}{

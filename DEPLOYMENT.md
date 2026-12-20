@@ -137,8 +137,17 @@ make docker-up   # docker compose up --build -d
 
 ## 7. Каталог эндпоинтов (кратко)
 
-Полный список (~60 эндпоинтов) с параметрами — в [ENDPOINTS.md](ENDPOINTS.md) и
-в Swagger UI. Группы: **Auth, User, Contacts, Chats, Messages, Notifications,
-Media, Calls, Realtime (WebSocket), Phone, E2EE, Admin, Webhooks**.
+Полный список (**147 путей / 203 HTTP-операции**) с параметрами — в
+[ENDPOINTS.md](ENDPOINTS.md), [Swagger UI](http://localhost:8080/swagger/index.html)
+и [docs/api/README.md](docs/api/README.md). Группы: **Auth, User, Contacts, Chats,
+Messages, Media, Notifications, E2EE, Calls (WebRTC + LiveKit), Realtime (WebSocket +
+Socket.IO), Phone, Admin**, плюс исходящие Webhooks.
 
 Все защищённые эндпоинты требуют `Authorization: Bearer <access_token>`.
+Ошибки — в едином конверте `{"success":false,"error":{"code":"not_found|forbidden|...","message":"..."}}`
+(отсутствующий ресурс → `404 not_found`, нет прав → `403 forbidden`).
+
+Postman-коллекция пересобирается командой `make postman` (или
+`python scripts/genpostman_full.py`) и валидируется `make postman-test`
+(`go run ./scripts/collectiontest`); в ней есть автосохранение токенов/ID,
+папки под аватарки, группы/инвайты, реакции, GIF, чтения, звонки и WebSocket события.

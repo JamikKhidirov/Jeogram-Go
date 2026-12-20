@@ -3,12 +3,14 @@ package repository
 import (
 	"context"
 	"errors"
+	"sort"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jeogram/messenger/internal/modules/message/domain"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // ErrMessageNotFound indicates a missing message.
@@ -68,21 +70,93 @@ func (r *MessageRepository) CountUnread(ctx context.Context, chatID, userID stri
 	return count, err
 }
 
-// ReadReceipt records a per-user read receipt for a message.
+// SaveReadReceipts records per-user read receipts for messages idempotently.
 func (r *MessageRepository) SaveReadReceipts(ctx context.Context, userID string, ids []string) error {
-	now := time.Now()
-	rows := make([]map[string]interface{}, 0, len(ids))
-	for _, id := range ids {
-		rows = append(rows, map[string]interface{}{
-			"message_id": id,
-			"user_id":    userID,
-			"read_at":    now,
-		})
-	}
-	if len(rows) == 0 {
+	if len(ids) == 0 {
 		return nil
 	}
-	return r.db.WithContext(ctx).Table("message_reads").CreateInBatches(rows, 100).Error
+	now := time.Now()
+	rows := make([]domain.ReadReceipt, 0, len(ids))
+	for _, id := range ids {
+		rows = append(rows, domain.ReadReceipt{MessageID: id, UserID: userID, ReadAt: now})
+	}
+	return r.db.WithContext(ctx).
+		Clauses(clause.OnConflict{DoNothing: true}).
+		CreateInBatches(rows, 100).Error
+}
+
+// ReadReceipts returns reader user ids for the given messages.
+func (r *MessageRepository) ReadReceipts(ctx context.Context, ids []string) (map[string][]string, error) {
+	out := make(map[string][]string, len(ids))
+	if len(ids) == 0 {
+		return out, nil
+	}
+	var rows []domain.ReadReceipt
+	if err := r.db.WithContext(ctx).
+		Where("message_id IN ?", ids).
+		Order("read_at ASC, user_id ASC").
+		Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		out[row.MessageID] = append(out[row.MessageID], row.UserID)
+	}
+	for id, readers := range out {
+		sort.Strings(readers)
+		out[id] = dedupeStrings(readers)
+	}
+	return out, nil
+}
+
+// FilterIDsInChat keeps only ids of non-deleted messages belonging to chatID.
+func (r *MessageRepository) FilterIDsInChat(ctx context.Context, chatID string, ids []string) ([]string, error) {
+	if len(ids) == 0 {
+		return []string{}, nil
+	}
+	var found []string
+	if err := r.db.WithContext(ctx).Model(&domain.Message{}).
+		Where("chat_id = ? AND id IN ? AND deleted_at IS NULL", chatID, ids).
+		Pluck("id", &found).Error; err != nil {
+		return nil, err
+	}
+	seen := make(map[string]bool, len(found))
+	out := make([]string, 0, len(found))
+	for _, id := range found {
+		if !seen[id] {
+			seen[id] = true
+			out = append(out, id)
+		}
+	}
+	return out, nil
+}
+
+// LastMessage returns the latest visible message in a chat, or nil when empty.
+func (r *MessageRepository) LastMessage(ctx context.Context, chatID string) (*domain.Message, error) {
+	var m domain.Message
+	err := r.db.WithContext(ctx).
+		Where("chat_id = ? AND deleted_at IS NULL", chatID).
+		Order("created_at DESC").
+		First(&m).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &m, nil
+}
+
+func dedupeStrings(in []string) []string {
+	if len(in) == 0 {
+		return in
+	}
+	out := in[:1]
+	for _, s := range in[1:] {
+		if s != out[len(out)-1] {
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 // --- Реакции ---
@@ -124,8 +198,12 @@ func (r *MessageRepository) ReactionsSummary(ctx context.Context, messageID stri
 	}
 	out := make([]domain.ReactionSummary, 0, len(byEmoji))
 	for _, s := range byEmoji {
+		sort.Strings(s.Users)
+		s.Users = dedupeStrings(s.Users)
+		s.Count = len(s.Users)
 		out = append(out, *s)
 	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Emoji < out[j].Emoji })
 	return out, nil
 }
 
@@ -219,7 +297,10 @@ func (r *MessageRepository) DueScheduled(ctx context.Context, now time.Time) ([]
 func (r *MessageRepository) ListMedia(ctx context.Context, chatID string, limit int) ([]domain.Message, error) {
 	var msgs []domain.Message
 	err := r.db.WithContext(ctx).
-		Where("chat_id = ? AND deleted_at IS NULL AND type IN ?", chatID, []string{string(domain.TypeImage), string(domain.TypeVoice)}).
+		Where("chat_id = ? AND deleted_at IS NULL AND type IN ?", chatID, []string{
+			string(domain.TypeImage), string(domain.TypeVoice), string(domain.TypeVideo),
+			string(domain.TypeDocument), string(domain.TypeGif), string(domain.TypeSticker),
+		}).
 		Order("created_at DESC").Limit(limit).Find(&msgs).Error
 	return msgs, err
 }
@@ -268,7 +349,14 @@ func (r *MessageRepository) ReactionsSummaryBulk(ctx context.Context, messageIDs
 	for _, key := range keys {
 		idx := strings.IndexByte(key, '|')
 		msgID := key[:idx]
-		out[msgID] = append(out[msgID], *groups[key])
+		s := groups[key]
+		sort.Strings(s.Users)
+		s.Users = dedupeStrings(s.Users)
+		s.Count = len(s.Users)
+		out[msgID] = append(out[msgID], *s)
+	}
+	for msgID := range out {
+		sort.Slice(out[msgID], func(i, j int) bool { return out[msgID][i].Emoji < out[msgID][j].Emoji })
 	}
 	return out, nil
 }

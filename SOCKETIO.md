@@ -91,12 +91,21 @@ socket.on("call.started", (call) => console.log("звонок", call));
 
 ## 5. События
 
-События полностью совпадают с raw WebSocket (`/ws`) — см. таблицу в
-[WEBSOCKET.md](WEBSOCKET.md):
+События полностью совпадают с raw WebSocket (`/ws`) — полная таблица с payload
+в [WEBSOCKET.md](WEBSOCKET.md), раздел 3:
 
-`message.new`, `message.edited`, `message.deleted_for_all`, `message.typing`,
-`user_status`, `call.started`, `call.signal`, `call.joined`,
-`call.participant_muted`, `admin.broadcast`.
+- **Чаты**: `chat.created`, `chat.updated`, `chat.participant_added`,
+  `chat.participant_removed`, `chat.left`, `chat.pinned`, `chat.unpinned`,
+  `chat.archived`, `chat.unarchived`.
+- **Сообщения**: `message.new`, `message.edited`, `message.deleted`,
+  `message.deleted_for_all`, `message.read`, `message.reaction`,
+  `message.pinned`, `message.unpinned`, `message.typing`.
+- **Звонки**: `call.started`, `call.joined`, `call.signal`,
+  `call.participant_muted`, `call.ended`.
+- **Прочее**: `notification`, `presence`, `user.status`, `admin.broadcast`,
+  `auth.code_sent`, `profile.updated`.
+
+Кадр Socket.IO: `42["<event>",{...}]`.
 
 ---
 

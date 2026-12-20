@@ -186,6 +186,9 @@ definitions:
       avatar_url:
         maxLength: 512
         type: string
+      description:
+        maxLength: 500
+        type: string
       participant_ids:
         items:
           type: string
@@ -204,6 +207,13 @@ definitions:
         type: string
     required:
     - user_id
+    type: object
+  github_com_jeogram_messenger_internal_modules_chat_domain.JoinChatRequest:
+    properties:
+      invite_code:
+        type: string
+    required:
+    - invite_code
     type: object
   github_com_jeogram_messenger_internal_modules_contact_domain.AddContactRequest:
     properties:
@@ -295,6 +305,8 @@ definitions:
         - image
         - video
         - document
+        - gif
+        - sticker
         type: string
     required:
     - chat_id
@@ -676,6 +688,9 @@ definitions:
     properties:
       avatar_url:
         maxLength: 512
+        type: string
+      bio:
+        maxLength: 500
         type: string
       display_name:
         maxLength: 128
@@ -1261,7 +1276,7 @@ paths:
         name: body
         required: true
         schema:
-          $ref: '#/definitions/github_com_jeogram_messenger_internal_modules_auth_handler.verify2FARequest'
+          $ref: '#/definitions/modules_auth_handler.verify2FARequest'
       produces:
       - application/json
       responses:
@@ -1282,7 +1297,7 @@ paths:
         name: body
         required: true
         schema:
-          $ref: '#/definitions/github_com_jeogram_messenger_internal_modules_auth_handler.changeEmailRequest'
+          $ref: '#/definitions/modules_auth_handler.changeEmailRequest'
       produces:
       - application/json
       responses:
@@ -1305,7 +1320,7 @@ paths:
         name: body
         required: true
         schema:
-          $ref: '#/definitions/github_com_jeogram_messenger_internal_modules_auth_handler.changeEmailRequest'
+          $ref: '#/definitions/modules_auth_handler.changeEmailRequest'
       produces:
       - application/json
       responses:
@@ -1328,7 +1343,7 @@ paths:
         name: body
         required: true
         schema:
-          $ref: '#/definitions/github_com_jeogram_messenger_internal_modules_auth_handler.changePasswordRequest'
+          $ref: '#/definitions/modules_auth_handler.changePasswordRequest'
       produces:
       - application/json
       responses:
@@ -1351,7 +1366,7 @@ paths:
         name: body
         required: true
         schema:
-          $ref: '#/definitions/github_com_jeogram_messenger_internal_modules_auth_handler.changePhoneRequest'
+          $ref: '#/definitions/modules_auth_handler.changePhoneRequest'
       produces:
       - application/json
       responses:
@@ -1374,7 +1389,7 @@ paths:
         name: body
         required: true
         schema:
-          $ref: '#/definitions/github_com_jeogram_messenger_internal_modules_auth_handler.changePhoneRequest'
+          $ref: '#/definitions/modules_auth_handler.changePhoneRequest'
       produces:
       - application/json
       responses:
@@ -1397,7 +1412,7 @@ paths:
         name: body
         required: true
         schema:
-          $ref: '#/definitions/github_com_jeogram_messenger_internal_modules_auth_handler.forgotPasswordRequest'
+          $ref: '#/definitions/modules_auth_handler.forgotPasswordRequest'
       produces:
       - application/json
       responses:
@@ -1523,7 +1538,7 @@ paths:
         name: body
         required: true
         schema:
-          $ref: '#/definitions/github_com_jeogram_messenger_internal_modules_auth_handler.otpRequest'
+          $ref: '#/definitions/modules_auth_handler.otpRequest'
       produces:
       - application/json
       responses:
@@ -1558,7 +1573,7 @@ paths:
         name: body
         required: true
         schema:
-          $ref: '#/definitions/github_com_jeogram_messenger_internal_modules_auth_handler.resetPasswordRequest'
+          $ref: '#/definitions/modules_auth_handler.resetPasswordRequest'
       produces:
       - application/json
       responses:
@@ -1593,7 +1608,7 @@ paths:
         name: body
         required: true
         schema:
-          $ref: '#/definitions/github_com_jeogram_messenger_internal_modules_auth_handler.verifyEmailRequest'
+          $ref: '#/definitions/modules_auth_handler.verifyEmailRequest'
       produces:
       - application/json
       responses:
@@ -1616,7 +1631,7 @@ paths:
         name: body
         required: true
         schema:
-          $ref: '#/definitions/github_com_jeogram_messenger_internal_modules_auth_handler.verifyOTPRequest'
+          $ref: '#/definitions/modules_auth_handler.verifyOTPRequest'
       produces:
       - application/json
       responses:
@@ -1637,7 +1652,7 @@ paths:
         name: body
         required: true
         schema:
-          $ref: '#/definitions/modules_calls_handler.startCallRequest'
+          $ref: '#/definitions/github_com_jeogram_messenger_internal_modules_calls_handler.startCallRequest'
       produces:
       - application/json
       responses:
@@ -1725,7 +1740,7 @@ paths:
         name: body
         required: true
         schema:
-          $ref: '#/definitions/modules_calls_handler.muteRequest'
+          $ref: '#/definitions/github_com_jeogram_messenger_internal_modules_calls_handler.muteRequest'
       produces:
       - application/json
       responses:
@@ -1753,7 +1768,7 @@ paths:
         name: body
         required: true
         schema:
-          $ref: '#/definitions/modules_calls_handler.recordRequest'
+          $ref: '#/definitions/github_com_jeogram_messenger_internal_modules_calls_handler.recordRequest'
       produces:
       - application/json
       responses:
@@ -1781,7 +1796,7 @@ paths:
         name: body
         required: true
         schema:
-          $ref: '#/definitions/modules_calls_handler.setRecordingRequest'
+          $ref: '#/definitions/github_com_jeogram_messenger_internal_modules_calls_handler.setRecordingRequest'
       produces:
       - application/json
       responses:
@@ -2078,6 +2093,11 @@ paths:
       - calls
   /chats:
     get:
+      parameters:
+      - description: 'фильтр архива: true/false'
+        in: query
+        name: archived
+        type: string
       produces:
       - application/json
       responses:
@@ -2119,7 +2139,7 @@ paths:
         name: chat_id
         required: true
         type: string
-      - description: поля title, avatar_url
+      - description: поля title, avatar_url, description
         in: body
         name: body
         schema:
@@ -2134,6 +2154,114 @@ paths:
       security:
       - BearerAuth: []
       summary: Обновить чат
+      tags:
+      - chat
+  /chats/{chat_id}/archive:
+    delete:
+      parameters:
+      - description: id чата
+        in: path
+        name: chat_id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_jeogram_messenger_internal_pkg_response.APIResponse'
+      security:
+      - BearerAuth: []
+      summary: Разархивировать чат
+      tags:
+      - chat
+    post:
+      parameters:
+      - description: id чата
+        in: path
+        name: chat_id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_jeogram_messenger_internal_pkg_response.APIResponse'
+      security:
+      - BearerAuth: []
+      summary: Архивировать чат
+      tags:
+      - chat
+  /chats/{chat_id}/avatar:
+    delete:
+      parameters:
+      - description: id чата
+        in: path
+        name: chat_id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_jeogram_messenger_internal_pkg_response.APIResponse'
+      security:
+      - BearerAuth: []
+      summary: Удалить аватар чата
+      tags:
+      - chat
+    post:
+      consumes:
+      - application/json
+      - multipart/form-data
+      parameters:
+      - description: id чата
+        in: path
+        name: chat_id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_jeogram_messenger_internal_pkg_response.APIResponse'
+      security:
+      - BearerAuth: []
+      summary: Обновить/загрузить аватар чата
+      tags:
+      - chat
+  /chats/{chat_id}/avatar/upload:
+    post:
+      consumes:
+      - multipart/form-data
+      parameters:
+      - description: id чата
+        in: path
+        name: chat_id
+        required: true
+        type: string
+      - description: файл аватара
+        in: formData
+        name: file
+        required: true
+        type: file
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_jeogram_messenger_internal_pkg_response.APIResponse'
+      security:
+      - BearerAuth: []
+      summary: Загрузить аватар чата
       tags:
       - chat
   /chats/{chat_id}/e2ee/enable:
@@ -2154,6 +2282,26 @@ paths:
       security:
       - BearerAuth: []
       summary: Включить E2EE для чата
+      tags:
+      - chat
+  /chats/{chat_id}/invite:
+    get:
+      parameters:
+      - description: id чата
+        in: path
+        name: chat_id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_jeogram_messenger_internal_pkg_response.APIResponse'
+      security:
+      - BearerAuth: []
+      summary: Код приглашения чата
       tags:
       - chat
   /chats/{chat_id}/leave:
@@ -2200,6 +2348,26 @@ paths:
       summary: Медиа сообщения чата
       tags:
       - messages
+  /chats/{chat_id}/members:
+    get:
+      parameters:
+      - description: id чата
+        in: path
+        name: chat_id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_jeogram_messenger_internal_pkg_response.APIResponse'
+      security:
+      - BearerAuth: []
+      summary: Участники чата (подробно)
+      tags:
+      - chat
   /chats/{chat_id}/messages:
     delete:
       parameters:
@@ -2380,7 +2548,7 @@ paths:
             $ref: '#/definitions/github_com_jeogram_messenger_internal_pkg_response.APIResponse'
       security:
       - BearerAuth: []
-      summary: Участники чата
+      summary: Участники чата (id)
       tags:
       - chat
     post:
@@ -2485,6 +2653,45 @@ paths:
       summary: Назначить админа
       tags:
       - chat
+  /chats/{chat_id}/pin:
+    delete:
+      parameters:
+      - description: id чата
+        in: path
+        name: chat_id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_jeogram_messenger_internal_pkg_response.APIResponse'
+      security:
+      - BearerAuth: []
+      summary: Открепить чат
+      tags:
+      - chat
+    post:
+      parameters:
+      - description: id чата
+        in: path
+        name: chat_id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_jeogram_messenger_internal_pkg_response.APIResponse'
+      security:
+      - BearerAuth: []
+      summary: Закрепить чат
+      tags:
+      - chat
   /chats/{chat_id}/pin/{message_id}:
     delete:
       parameters:
@@ -2586,6 +2793,34 @@ paths:
       summary: Отметить прочитанным
       tags:
       - messages
+  /chats/{chat_id}/transfer-owner:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: id чата
+        in: path
+        name: chat_id
+        required: true
+        type: string
+      - description: поле user_id
+        in: body
+        name: body
+        required: true
+        schema:
+          type: object
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_jeogram_messenger_internal_pkg_response.APIResponse'
+      security:
+      - BearerAuth: []
+      summary: Передать права владельца
+      tags:
+      - chat
   /chats/{chat_id}/typing:
     post:
       parameters:
@@ -2647,6 +2882,29 @@ paths:
       security:
       - BearerAuth: []
       summary: Создать групповой чат
+      tags:
+      - chat
+  /chats/join:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: код приглашения
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/github_com_jeogram_messenger_internal_modules_chat_domain.JoinChatRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_jeogram_messenger_internal_pkg_response.APIResponse'
+      security:
+      - BearerAuth: []
+      summary: Вступить в чат по коду
       tags:
       - chat
   /chats/private:
@@ -2831,7 +3089,7 @@ paths:
         name: body
         required: true
         schema:
-          $ref: '#/definitions/github_com_jeogram_messenger_internal_modules_contact_handler.syncRequest'
+          $ref: '#/definitions/modules_contact_handler.syncRequest'
       produces:
       - application/json
       responses:
@@ -2975,6 +3233,30 @@ paths:
         "200":
           description: OK
       summary: Отдать медиафайл
+      tags:
+      - media
+  /media/gif/search:
+    get:
+      parameters:
+      - description: поисковый запрос
+        in: query
+        name: q
+        required: true
+        type: string
+      - description: лимит
+        in: query
+        name: limit
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_jeogram_messenger_internal_pkg_response.APIResponse'
+      security:
+      - BearerAuth: []
+      summary: Поиск GIF
       tags:
       - media
   /media/upload:
@@ -4248,6 +4530,19 @@ paths:
       tags:
       - user
   /user/avatar:
+    delete:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_jeogram_messenger_internal_pkg_response.APIResponse'
+      security:
+      - BearerAuth: []
+      summary: Удалить аватар
+      tags:
+      - user
     post:
       consumes:
       - application/json
@@ -4268,6 +4563,28 @@ paths:
       security:
       - BearerAuth: []
       summary: Обновить аватар и профиль
+      tags:
+      - user
+  /user/avatar/upload:
+    post:
+      consumes:
+      - multipart/form-data
+      parameters:
+      - description: файл аватара
+        in: formData
+        name: file
+        required: true
+        type: file
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_jeogram_messenger_internal_pkg_response.APIResponse'
+      security:
+      - BearerAuth: []
+      summary: Загрузить аватар
       tags:
       - user
   /user/block:
@@ -4524,7 +4841,7 @@ paths:
         name: body
         required: true
         schema:
-          $ref: '#/definitions/modules_user_handler.userStatusRequest'
+          $ref: '#/definitions/github_com_jeogram_messenger_internal_modules_user_handler.userStatusRequest'
       produces:
       - application/json
       responses:
@@ -4535,6 +4852,30 @@ paths:
       security:
       - BearerAuth: []
       summary: Установить статус
+      tags:
+      - user
+  /users/{user_id}:
+    get:
+      parameters:
+      - description: UUID пользователя
+        in: path
+        name: user_id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_jeogram_messenger_internal_pkg_response.APIResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/github_com_jeogram_messenger_internal_pkg_response.APIResponse'
+      security:
+      - BearerAuth: []
+      summary: Публичный профиль пользователя
       tags:
       - user
   /ws:

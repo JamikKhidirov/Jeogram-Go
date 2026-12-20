@@ -44,3 +44,15 @@ func (r *MediaRepository) Get(ctx context.Context, id string) (*domain.MediaReco
 func (r *MediaRepository) Delete(ctx context.Context, id string) error {
 	return r.db.WithContext(ctx).Where("id = ?", id).Delete(&domain.MediaRecord{}).Error
 }
+
+// FindByURL returns a media record by its stored public URL.
+func (r *MediaRepository) FindByURL(ctx context.Context, url string) (*domain.MediaRecord, error) {
+	var m domain.MediaRecord
+	if err := r.db.WithContext(ctx).Where("url = ?", url).First(&m).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, ErrMediaNotFound
+		}
+		return nil, err
+	}
+	return &m, nil
+}

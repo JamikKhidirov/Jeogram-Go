@@ -1,7 +1,7 @@
 {
   "info": {
     "name": "Jeogram API",
-    "description": "Полная Postman-коллекция мессенджера Jeogram.\n\nКАК НАЧАТЬ\n1) Импортируйте оба файла: сначала Environment (Jeogram.postman_environment.json), потом Collection (Jeogram API.postman_collection.json).\n2) Выберите окружение «Jeogram Local» в правом верхнем углу Postman.\n3) Папка «01. Auth» -> «Регистрация» (или «Вход»): access_token и refresh_token автоматически сохранятся в переменные, все остальные запросы получат Authorization: Bearer {{access_token}}.\n4) Идите по папкам по порядку — идентификаторы (chat_id, message_id, call_id, livekit_token) тоже подставляются автоматически тест-скриптами.\n\nПАПКИ\n00 Старт · 01 Auth · 02 Auth (сессии/2FA) · 03 Users · 04 Contacts · 05 Chats · 06 Messages · 07 Media · 08 Notifications · 09 E2EE · 10 Calls (WebRTC) · 11 Calls LiveKit · 12 Realtime (WebSocket + Socket.IO) · 13 Phone · 14 Admin · 15 Cleanup (разрушающие операции)\n\nREALTIME\nВ папке «12. Realtime» лежат WebSocket-запросы: их нужно открывать кнопкой Connect (Postman сам покажет вкладку WebSocket), а не Send. Есть raw WebSocket (/ws), Socket.IO (/socket.io, протокол v2) и сигналинг звонков (/calls/ws), плюс подключение к SFU LiveKit (/rtc).\n\nПЕРЕМЕННЫЕ\nbase_url (http://localhost:8080), ws_host (localhost:8080), livekit_host (localhost:7880), access_token, refresh_token, user_id, user_id_2, chat_id, message_id, call_id, room_name, livekit_token, media_id.",
+    "description": "Полная Postman-коллекция мессенджера Jeogram.\n\nКАК НАЧАТЬ\n1) Импортируйте оба файла: сначала Environment (Jeogram.postman_environment.json), потом Collection (Jeogram API.postman_collection.json).\n2) Выберите окружение «Jeogram Local» в правом верхнем углу Postman.\n3) Папка «01. Auth» -> «Регистрация» (или «Вход»): access_token и refresh_token автоматически сохранятся в переменные, все остальные запросы получат Authorization: Bearer {{access_token}}.\n4) Идите по папкам по порядку — идентификаторы (chat_id, message_id, call_id, livekit_token) тоже подставляются автоматически тест-скриптами.\n\nПАПКИ\n03 Users (публичный профиль, аватар, настройки online_visible, presence) · 04 Contacts · 05 Chats (группы, описание, участники/members, инвайт/join, аватар, pin/archive, transfer-owner) · 06 Messages (GIF/stickers, реакции, read receipts) · 07 Media (+ GIF поиск) · 08 Notifications · 09 E2EE · 10 Calls (WebRTC) · 11 Calls LiveKit (end/decline, ICE + client_url) · 12 Realtime (WebSocket + Socket.IO) · 13 Phone · 14 Admin · 15 Cleanup (разрушающие операции)\n\nREALTIME\nВ папке «12. Realtime» лежат WebSocket-запросы: их нужно открывать кнопкой Connect (Postman сам покажет вкладку WebSocket), а не Send. Есть raw WebSocket (/ws), Socket.IO (/socket.io, протокол v2) и сигналинг звонков (/calls/ws), плюс подключение к SFU LiveKit (/rtc).\n\nПЕРЕМЕННЫЕ\nbase_url (http://localhost:8080), ws_host (localhost:8080), livekit_host (localhost:7880), access_token, refresh_token, user_id, user_id_2, chat_id, message_id, call_id, room_name, livekit_token, media_id, invite_code (автозахват из GET /chats/{id}/invite для POST /chats/join).",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "auth": {
@@ -709,7 +709,7 @@
     },
     {
       "name": "03. Users — профиль и настройки",
-      "description": "Профиль текущего пользователя, настройки темы/языка, поиск людей, блокировки, присутствие (presence) и онлайн-список.",
+      "description": "Публичный профиль GET /users/{user_id} (без email/телефона), свой профиль, настройки (включая online_visible), поиск людей, блокировки, присутствие (online/last_seen_at) и онлайн-список.",
       "item": [
         {
           "name": "GET /user/profile — Мой профиль",
@@ -752,6 +752,26 @@
           }
         },
         {
+          "name": "GET /users/{user_id} — Публичный профиль пользователя",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}",
+                "type": "text"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": "{{base_url}}/users/{{user_id_2}}",
+            "description": "Доступен любому авторизованному пользователю. Поля: id, username, display_name, avatar_url, bio, status, role, online, last_seen_at, created_at. email/phone НИКОГДА не возвращаются. Несуществующий/забаненный/удалённый пользователь → 404 not_found."
+          }
+        },
+        {
           "name": "PUT /user/profile — Обновить профиль",
           "request": {
             "method": "PUT",
@@ -768,10 +788,10 @@
               }
             ],
             "url": "{{base_url}}/user/profile",
-            "description": "Имя, аватар, username.",
+            "description": "Имя, аватар, bio, username. Рассылает profile.updated заинтересованным пользователям.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"display_name\": \"Alice A.\",\n  \"avatar_url\": \"https://example.com/avatar.jpg\",\n  \"username\": \"alice\"\n}",
+              "raw": "{\n  \"display_name\": \"Alice A.\",\n  \"avatar_url\": \"https://example.com/avatar.jpg\",\n  \"bio\": \"привет\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -781,7 +801,7 @@
           }
         },
         {
-          "name": "POST /user/avatar — Обновить аватар",
+          "name": "POST /user/avatar — Обновить аватар (JSON-алиас профиля)",
           "request": {
             "method": "POST",
             "header": [
@@ -797,7 +817,7 @@
               }
             ],
             "url": "{{base_url}}/user/avatar",
-            "description": "Тот же handler, что и /user/profile — меняет отображаемое имя/аватар/username.",
+            "description": "С JSON-телом это алиас PUT /user/profile; с multipart/form-data (поле file или avatar) загружает файл, как /user/avatar/upload.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"display_name\": \"Alice A.\",\n  \"avatar_url\": \"https://example.com/avatar.jpg\"\n}",
@@ -807,6 +827,57 @@
                 }
               }
             }
+          }
+        },
+        {
+          "name": "POST /user/avatar/upload — Загрузить аватар (multipart)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}",
+                "type": "text"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": "{{base_url}}/user/avatar/upload",
+            "description": "multipart/form-data: поле file (запасное имя — avatar). Возвращает профиль с avatar_url вида <PUBLIC_BASE_URL>/media/avatar/<uuid>.<ext>.",
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "text",
+                  "value": "C:\\Users\\user\\Downloads\\avatar.jpg",
+                  "description": "Поле формы"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "DELETE /user/avatar — Удалить аватар",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}",
+                "type": "text"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": "{{base_url}}/user/avatar",
+            "description": "Очищает avatar_url и рассылает profile.updated."
           }
         },
         {
@@ -846,7 +917,7 @@
               }
             ],
             "url": "{{base_url}}/user/settings",
-            "description": "Тема (system|light|dark), язык (2 символа), уведомления, видимость в сети.",
+            "description": "Тема (system|light|dark), язык (2 символа), уведомления, online_visible. online_visible=false сохраняется в БД и скрывает присутствие (online:false, last_seen:null) от других пользователей.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"theme\": \"dark\",\n  \"language\": \"ru\",\n  \"notifications_enabled\": true,\n  \"online_visible\": true\n}",
@@ -875,14 +946,14 @@
               }
             ],
             "url": "{{base_url}}/user/search?q=alice",
-            "description": "Поиск по username/имени/email, лимит 20. Ответ кладут в user_id_2 — его используют запросы создания чата и контактов."
+            "description": "Поиск по username/имени/email, лимит 20; в результатах есть bio, online, last_seen_at. Ответ кладут в user_id_2 — его используют чаты и контакты."
           },
           "event": [
             {
               "listen": "test",
               "script": {
                 "type": "text/javascript",
-                "exec": "\nconst j = pm.response.json();\nconst d = (j && j.data) || {};\nconst list = Array.isArray(d) ? d : (d.users || []);\nif (list.length && list[0].id) {\n  pm.collectionVariables.set('user_id_2', list[0].id);\n  try { pm.environment.set('user_id_2', list[0].id); } catch (e) {}\n}\n"
+                "exec": "\nconst j = pm.response.json();\nconst d = (j && j.data) || {};\nconst list = Array.isArray(d) ? d : (d.users || []);\nlet myId = '';\ntry { myId = pm.collectionVariables.get('user_id') || pm.environment.get('user_id') || ''; } catch (e) {}\nconst pick = list.find(u => u && u.id && u.id !== myId);\nif (pick) {\n  pm.collectionVariables.set('user_id_2', pick.id);\n  try { pm.environment.set('user_id_2', pick.id); } catch (e) {}\n}\n"
               }
             }
           ]
@@ -957,7 +1028,7 @@
           }
         },
         {
-          "name": "GET /user/presence — Онлайн-статус пользователей",
+          "name": "GET /user/presence — Присутствие пользователей (online/last_seen)",
           "request": {
             "method": "GET",
             "header": [
@@ -973,7 +1044,7 @@
               }
             ],
             "url": "{{base_url}}/user/presence?ids={{user_id_2}}",
-            "description": "ids — список id через запятую."
+            "description": "ids — список id через запятую. Ответ: карты online, last_seen и last_seen_at (алиасы; null для online, ISO 8601 для offline)."
           }
         },
         {
@@ -993,7 +1064,7 @@
               }
             ],
             "url": "{{base_url}}/user/online",
-            "description": ""
+            "description": "Только контакты онлайн; пользователи с invisible или online_visible=false скрыты."
           }
         },
         {
@@ -1053,7 +1124,7 @@
               }
             ],
             "url": "{{base_url}}/user/status",
-            "description": "Событие user_status уходит всем клиентам в WebSocket/Socket.IO.",
+            "description": "Рассылает user.status {user_id,status,online,last_seen_at} и presence {user_id,online,last_seen_at} (invisible скрывает: online:false, last_seen:null).",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"status\": \"dnd\"\n}",
@@ -1089,7 +1160,7 @@
     },
     {
       "name": "04. Contacts — контакты",
-      "description": "Адресная книга: добавление, принятие заявок, синхронизация, блокировка.",
+      "description": "Адресная книга: добавление, принятие заявок, карточка контакта (404 для не-контакта), синхронизация, блокировка.",
       "item": [
         {
           "name": "POST /contacts — Добавить контакт (заявка)",
@@ -1197,7 +1268,7 @@
               }
             ],
             "url": "{{base_url}}/contacts/{{user_id_2}}",
-            "description": ""
+            "description": "Возвращает пользователя с bio/online/last_seen_at. Если пользователь не у вас в контактах → 404 not_found."
           }
         },
         {
@@ -1266,17 +1337,17 @@
               }
             ],
             "url": "{{base_url}}/contacts/{{user_id_2}}",
-            "description": ""
+            "description": "После удаления GET /contacts/{user_id} → 404 not_found."
           }
         }
       ]
     },
     {
       "name": "05. Chats — чаты",
-      "description": "Личные и групповые чаты, участники, роли (promote/demote), мут, E2EE, поиск чатов.",
+      "description": "Личные и групповые чаты: описание, аватар (JSON/multipart/удаление), участники и members с профилями, роли (promote/demote/transfer-owner), инвайт-код и вступление, pin/archive/mute, read receipts, E2EE, поиск.",
       "item": [
         {
-          "name": "GET /chats — Мои чаты",
+          "name": "GET /chats — Мои чаты (archived=false)",
           "request": {
             "method": "GET",
             "header": [
@@ -1291,8 +1362,8 @@
                 "type": "text"
               }
             ],
-            "url": "{{base_url}}/chats",
-            "description": ""
+            "url": "{{base_url}}/chats?archived=false",
+            "description": "Список чатов PublicChat с unread_count, last_message, members и персональными pinned/archived/muted. archived=true — только архивные, archived=false — только неархивные, без параметра — все неархивные."
           }
         },
         {
@@ -1350,10 +1421,10 @@
               }
             ],
             "url": "{{base_url}}/chats/group",
-            "description": "ВНИМАНИЕ: поле называется participant_ids (не user_ids) и должно содержать минимум 1 id.",
+            "description": "Поле participant_ids (также принимается user_ids), минимум 1 id; можно задать description и avatar_url. Создатель становится owner (роль owner/admin/member).",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"title\": \"Рабочий чат\",\n  \"participant_ids\": [\n    \"{{user_id_2}}\"\n  ],\n  \"avatar_url\": \"https://example.com/group.jpg\"\n}",
+              "raw": "{\n  \"title\": \"Рабочий чат\",\n  \"participant_ids\": [\n    \"{{user_id_2}}\"\n  ],\n  \"description\": \"Описание группы\",\n  \"avatar_url\": \"https://example.com/group.jpg\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -1388,11 +1459,11 @@
               }
             ],
             "url": "{{base_url}}/chats/{{chat_id}}",
-            "description": ""
+            "description": "PublicChat: id, type, title, avatar_url, description, invite_code, encryption, members, pinned, archived, muted, unread_count, last_message, created_at."
           }
         },
         {
-          "name": "PUT /chats/{chat_id} — Переименовать чат / сменить аватар",
+          "name": "PUT /chats/{chat_id} — Обновить чат (title/avatar_url/description)",
           "request": {
             "method": "PUT",
             "header": [
@@ -1408,10 +1479,168 @@
               }
             ],
             "url": "{{base_url}}/chats/{{chat_id}}",
-            "description": "",
+            "description": "Только owner/admin. Изменённые поля рассылаются событием chat.updated.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"title\": \"Новое название\",\n  \"avatar_url\": \"https://example.com/group.jpg\"\n}",
+              "raw": "{\n  \"title\": \"Новое название\",\n  \"avatar_url\": \"https://example.com/group.jpg\",\n  \"description\": \"Обновлённое описание\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "POST /chats/{chat_id}/avatar — Обновить аватар чата (JSON)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}",
+                "type": "text"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": "{{base_url}}/chats/{{chat_id}}/avatar",
+            "description": "JSON {avatar_url} — установить URL; при multipart/form-data (поле file/avatar) загружает файл, как /chats/{chat_id}/avatar/upload. Только owner/admin.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"avatar_url\": \"https://example.com/group.jpg\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "POST /chats/{chat_id}/avatar/upload — Загрузить аватар чата (multipart)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}",
+                "type": "text"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": "{{base_url}}/chats/{{chat_id}}/avatar/upload",
+            "description": "multipart/form-data: поле file (или avatar). Только owner/admin; сохраняет MEDIA_BASE_URL/avatar/... и рассылает chat.updated.",
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "text",
+                  "value": "C:\\Users\\user\\Downloads\\group.jpg",
+                  "description": "Поле формы"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "DELETE /chats/{chat_id}/avatar — Удалить аватар чата",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}",
+                "type": "text"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": "{{base_url}}/chats/{{chat_id}}/avatar",
+            "description": "Только owner/admin; очищает avatar_url и рассылает chat.updated."
+          }
+        },
+        {
+          "name": "GET /chats/{chat_id}/members — Участники чата с профилями",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}",
+                "type": "text"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": "{{base_url}}/chats/{{chat_id}}/members",
+            "description": "ChatMember: user_id, username, display_name, avatar_url, role, joined_at. Для несуществующего чата — 404, для не-участника — 403."
+          }
+        },
+        {
+          "name": "GET /chats/{chat_id}/invite — Получить invite-код группы",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}",
+                "type": "text"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": "{{base_url}}/chats/{{chat_id}}/invite",
+            "description": "Только для group-чатов, доступно любому участнику. Ответ: {chat_id, invite_code, code}. Код сохраняется в переменную {{invite_code}}."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": "\nconst j = pm.response.json();\nconst d = (j && j.data) || {};\nconst code = d.invite_code || d.code || '';\nif (code) {\n  pm.collectionVariables.set('invite_code', code);\n  try { pm.environment.set('invite_code', code); } catch (e) {}\n}\n"
+              }
+            }
+          ]
+        },
+        {
+          "name": "POST /chats/join — Вступить в группу по invite-коду",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}",
+                "type": "text"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": "{{base_url}}/chats/join",
+            "description": "Тело {invite_code} (поддерживается также поле code). Пустой код → 422, неизвестный → 404. Участники получают chat.participant_added.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"invite_code\": \"{{invite_code}}\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -1437,7 +1666,7 @@
               }
             ],
             "url": "{{base_url}}/chats/{{chat_id}}/participants",
-            "description": "Если участник уже в чате — вернётся 400 (duplicate key). Это нормально, если группа создавалась с participant_ids.",
+            "description": "Только owner/admin. Если участник уже в чате — вернётся 400 (duplicate key). Это нормально, если группа создавалась с participant_ids.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"user_id\": \"{{user_id_2}}\"\n}",
@@ -1506,7 +1735,7 @@
               }
             ],
             "url": "{{base_url}}/chats/{{chat_id}}/participants/{{user_id_2}}",
-            "description": ""
+            "description": "Только owner/admin; владельца удалить нельзя. Событие chat.participant_removed."
           }
         },
         {
@@ -1526,7 +1755,7 @@
               }
             ],
             "url": "{{base_url}}/chats/{{chat_id}}/participants",
-            "description": ""
+            "description": "Список id участников."
           }
         },
         {
@@ -1566,7 +1795,7 @@
               }
             ],
             "url": "{{base_url}}/chats/{{chat_id}}/e2ee/enable",
-            "description": ""
+            "description": "Только owner/admin; проставляет encryption=e2ee."
           }
         },
         {
@@ -1608,12 +1837,121 @@
             "url": "{{base_url}}/chats/{{chat_id}}/mute",
             "description": ""
           }
+        },
+        {
+          "name": "POST /chats/{chat_id}/pin — Закрепить чат у себя",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}",
+                "type": "text"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": "{{base_url}}/chats/{{chat_id}}/pin",
+            "description": "Персональная метка pinned; событие chat.pinned. Ответ — обновлённый PublicChat."
+          }
+        },
+        {
+          "name": "DELETE /chats/{chat_id}/pin — Открепить чат у себя",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}",
+                "type": "text"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": "{{base_url}}/chats/{{chat_id}}/pin",
+            "description": "Событие chat.unpinned."
+          }
+        },
+        {
+          "name": "POST /chats/{chat_id}/archive — Архивировать чат у себя",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}",
+                "type": "text"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": "{{base_url}}/chats/{{chat_id}}/archive",
+            "description": "Персональная метка archived; событие chat.archived. После этого чат виден в GET /chats?archived=true."
+          }
+        },
+        {
+          "name": "DELETE /chats/{chat_id}/archive — Разархивировать чат у себя",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}",
+                "type": "text"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": "{{base_url}}/chats/{{chat_id}}/archive",
+            "description": "Событие chat.unarchived."
+          }
+        },
+        {
+          "name": "POST /chats/{chat_id}/transfer-owner — Передать права владельца чата",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}",
+                "type": "text"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": "{{base_url}}/chats/{{chat_id}}/transfer-owner",
+            "description": "Только owner. Тело {user_id} (или {new_owner_id}) — новый владелец должен быть участником чата; старый владелец становится admin. Для демонстрации здесь указан текущий пользователь (no-op 200) — замените на id участника.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"user_id\": \"{{user_id}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
         }
       ]
     },
     {
       "name": "06. Messages — сообщения",
-      "description": "Отправка (в т.ч. голос/фото/видео/документ, ответы и отложенные), редактирование, удаление, реакции, закреплённые, поиск, прочитано, «печатает…».",
+      "description": "Отправка (в т.ч. voice/image/video/document/gif/sticker, ответы и отложенные), редактирование, удаление у себя и «для всех», реакции, закреплённые, поиск, read receipts (idempotent), «печатает…».",
       "item": [
         {
           "name": "POST /messages — Отправить сообщение",
@@ -1632,10 +1970,10 @@
               }
             ],
             "url": "{{base_url}}/messages",
-            "description": "Тип text|voice|image|video|document.\nДля медиа сначала загрузите файл (папка Media) и подставьте media_url.\nreply_to — id сообщения, на которое отвечаете, scheduled_at — отложенная отправка (RFC3339).",
+            "description": "Тип text|voice|image|video|document|gif|sticker.\nДля всех типов кроме text обязателен media_url (сначала загрузите файл в папке Media; для gif/sticker выберите type=gif|sticker).\nreply_to_id (или reply_to) — ответ на сообщение; scheduled_at — отложенная отправка (RFC3339). Рассылает message.new.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"chat_id\": \"{{chat_id}}\",\n  \"type\": \"text\",\n  \"text\": \"Привет!\",\n  \"media_url\": \"\",\n  \"reply_to\": \"\",\n  \"scheduled_at\": \"\"\n}",
+              "raw": "{\n  \"chat_id\": \"{{chat_id}}\",\n  \"type\": \"text\",\n  \"text\": \"Привет!\",\n  \"media_url\": \"\",\n  \"reply_to_id\": \"\",\n  \"scheduled_at\": \"\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -1777,7 +2115,7 @@
               }
             ],
             "url": "{{base_url}}/chats/{{chat_id}}/read",
-            "description": "",
+            "description": "Тело {message_ids:[...]}. Ответ {updated:N, status:\"read\"}. Пустой массив → 422. Повторное прочтение идемпотентно (200). Каждому сообщению — событие message.read {chat_id, message_id, reader_id, user_id}; статус сообщения становится read, читатели сохраняются в read_by.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"message_ids\": [\n    \"{{message_id}}\"\n  ]\n}",
@@ -1826,7 +2164,7 @@
               }
             ],
             "url": "{{base_url}}/messages/{{message_id}}/read",
-            "description": "Повторная отметка того же сообщения вернёт 400 (уже прочитано) — это нормально."
+            "description": "Ответ {updated:1, status:\"read\"}. Повторный вызов идемпотентен (200), рассылает message.read и сбрасывает кэш сообщений/списков чатов."
           }
         },
         {
@@ -1886,7 +2224,7 @@
               }
             ],
             "url": "{{base_url}}/messages/{{message_id}}/reactions",
-            "description": "",
+            "description": "Тело {emoji}. Идемпотентно; рассылает message.reaction {chat_id, message_id, emoji, user_id, action:\"add\", reactions:[...]}.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"emoji\": \"👍\"\n}",
@@ -1915,7 +2253,7 @@
               }
             ],
             "url": "{{base_url}}/messages/{{message_id}}/reactions?emoji=👍",
-            "description": "emoji обязателен и передаётся query-параметром."
+            "description": "emoji передаётся query-параметром (или в теле). Идемпотентно; рассылает message.reaction с action:\"remove\" и обновлённым reactions."
           }
         },
         {
@@ -1935,7 +2273,7 @@
               }
             ],
             "url": "{{base_url}}/messages/{{message_id}}/reactions",
-            "description": ""
+            "description": "Агрегат по эмодзи: emoji, count, users."
           }
         },
         {
@@ -1955,7 +2293,7 @@
               }
             ],
             "url": "{{base_url}}/chats/{{chat_id}}/pin/{{message_id}}",
-            "description": ""
+            "description": "Рассылает message.pinned {chat_id, message_id, user_id, pinned:true}."
           }
         },
         {
@@ -1975,7 +2313,7 @@
               }
             ],
             "url": "{{base_url}}/chats/{{chat_id}}/pin/{{message_id}}",
-            "description": ""
+            "description": "Рассылает message.unpinned."
           }
         },
         {
@@ -2070,8 +2408,8 @@
       ]
     },
     {
-      "name": "07. Media — файлы",
-      "description": "Загрузка файлов (multipart), выдача/скачивание/превью, удаление.",
+      "name": "07. Media — файлы и GIF",
+      "description": "Загрузка файлов (multipart: image|voice|video|document|avatar|gif|sticker), выдача/скачивание/превью, удаление, поиск GIF через Tenor (503 без TENOR_API_KEY).",
       "item": [
         {
           "name": "POST /media/upload — Загрузить файл",
@@ -2090,7 +2428,7 @@
               }
             ],
             "url": "{{base_url}}/media/upload",
-            "description": "multipart/form-data: type (image|voice|video|document) + file. Максимум 25 МБ.\nВ ответе — id и url, url подставляйте в media_url сообщений.\nПуть к файлу укажите свой (в примере — локальный файл с вашего ПК).",
+            "description": "multipart/form-data: type (image|voice|video|document|avatar|gif|sticker) + file.\nОтвет: id и url (абсолютный с MEDIA_BASE_URL). url подставляйте в media_url сообщений; для type=avatar — в avatar_url профиля/чата.\nПуть к файлу укажите свой (в примере — локальный файл с вашего ПК).",
             "body": {
               "mode": "formdata",
               "formdata": [
@@ -2118,6 +2456,26 @@
               }
             }
           ]
+        },
+        {
+          "name": "GET /media/gif/search — Поиск GIF (Tenor)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}",
+                "type": "text"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": "{{base_url}}/media/gif/search?q=cat&limit=20",
+            "description": "Query: q (обязателен; без него 400), limit (по умолчанию 20). Ответ {results:[{id,url,preview_url,title,width,height}]}. Без TENOR_API_KEY → 503 code:gif_search_unavailable; ошибка Tenor → 502 gif_search_failed. Найденный url отправляйте сообщением type:gif."
+          }
         },
         {
           "name": "GET /media/{type}/{file} — Отдать файл (публично)",
@@ -2422,7 +2780,7 @@
     },
     {
       "name": "10. Calls — звонки (WebRTC)",
-      "description": "Свой звонок на WebRTC: старт, завершение, история, ICE-серверы, мьют, запись. Сигналинг offer/answer/ice идёт через WebSocket /calls/ws (см. папку Realtime).",
+      "description": "Свой звонок на WebRTC: старт, завершение/отклонение любым участником, история, активные звонки, ICE-серверы, мьют, запись. Сигналинг offer/answer/ice идёт через WebSocket /calls/ws (см. папку Realtime).",
       "item": [
         {
           "name": "POST /calls — Начать звонок (WebRTC)",
@@ -2463,7 +2821,7 @@
           ]
         },
         {
-          "name": "POST /calls/{id}/end — Завершить звонок",
+          "name": "POST /calls/{id}/end — Завершить звонок (WebRTC)",
           "request": {
             "method": "POST",
             "header": [
@@ -2479,7 +2837,7 @@
               }
             ],
             "url": "{{base_url}}/calls/{{call_id}}/end",
-            "description": "Только инициатор может завершить звонок."
+            "description": "Завершить/отклонить может ЛЮБОЙ участник чата (не только инициатор): если завершает не инициатор — reason:\"declined\". Повторный вызов идемпотентен (200). Статус → ended, ended_at, событие call.ended {call_id, chat_id, status, ended_by, reason, ended_at}."
           }
         },
         {
@@ -2499,7 +2857,7 @@
               }
             ],
             "url": "{{base_url}}/calls/{{call_id}}",
-            "description": ""
+            "description": "Поля: id, chat_id, initiator, type, mode, status, ended_by, reason, recording, started_at, ended_at, recording_url, recorded_at. Чужой чат → 403, нет звонка → 404."
           }
         },
         {
@@ -2523,7 +2881,7 @@
           }
         },
         {
-          "name": "GET /calls/active — Активные звонки",
+          "name": "GET /calls/active — Активные звонки (только не завершённые)",
           "request": {
             "method": "GET",
             "header": [
@@ -2539,7 +2897,7 @@
               }
             ],
             "url": "{{base_url}}/calls/active",
-            "description": ""
+            "description": "Возвращает активные звонки по чатам пользователя; завершённые/отклонённые/пропущенные (ended/missed) исключены."
           }
         },
         {
@@ -2559,7 +2917,7 @@
               }
             ],
             "url": "{{base_url}}/calls/ice-servers",
-            "description": "Отдаёт список STUN/TURN, которые клиент должен использовать для медиапотока."
+            "description": "Отдаёт {ice_servers, recording_enabled} — STUN/TURN для медиапотока WebRTC."
           }
         },
         {
@@ -2673,7 +3031,7 @@
     },
     {
       "name": "11. Calls LiveKit — звонки через SFU",
-      "description": "Звонки через LiveKit (SFU): старт, выдача токена и имени комнаты, список комнат и участников, запись, ICE. Клиент подключается к ws://{{livekit_host}}/rtc с токеном из /calls/livekit/{id}/join.",
+      "description": "Звонки через LiveKit (SFU): старт, выдача токена/имени комнаты/client_url, список комнат и участников, запись, ICE, завершение/отклонение (/end, /decline) любым участником. Клиент подключается к ws://{{livekit_host}}/rtc с токеном из join.",
       "item": [
         {
           "name": "POST /calls/livekit/start — Начать звонок через LiveKit",
@@ -2692,7 +3050,7 @@
               }
             ],
             "url": "{{base_url}}/calls/livekit/start",
-            "description": "Создаёт звонок и комнату LiveKit (room_name = jeogram_<call_id>).\nОтвет: {call, room_name, client_url}. client_url — адрес LiveKit для клиента.",
+            "description": "Создаёт звонок и комнату LiveKit (room_name = jeogram_<call_id>).\nОтвет: {call, room_name, client_url}. client_url всегда нормализуется до ws:// или wss://. Рассылает call.started {call, call_id, chat_id, initiator, initiator_id, room_name} всем участникам чата.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"chat_id\": \"{{chat_id}}\",\n  \"type\": \"video\",\n  \"group\": false\n}",
@@ -2730,7 +3088,7 @@
               }
             ],
             "url": "{{base_url}}/calls/livekit/{{call_id}}/join",
-            "description": "Возвращает JWT-токен LiveKit и имя комнаты. Токен кладётся в livekit_token — его использует WebSocket-запрос «LiveKit /rtc».",
+            "description": "Возвращает {token, room_name, client_url}. Токен кладётся в livekit_token — его использует WebSocket-запрос «LiveKit /rtc».",
             "body": {
               "mode": "raw",
               "raw": "{}",
@@ -2910,7 +3268,7 @@
           }
         },
         {
-          "name": "GET /calls/livekit/ice-servers — LiveKit: ICE + адрес клиента",
+          "name": "GET /calls/livekit/ice-servers — LiveKit: ICE + client_url",
           "request": {
             "method": "GET",
             "header": [
@@ -2926,11 +3284,11 @@
               }
             ],
             "url": "{{base_url}}/calls/livekit/ice-servers",
-            "description": "В ответе: ice_servers (STUN/TURN), recording_enabled и client_url — адрес LiveKit для подключения клиента."
+            "description": "Ответ: {ice_servers (STUN/TURN), client_url (нормализован до ws:// или wss://), recording_enabled}. client_url — адрес LiveKit для подключения клиента."
           }
         },
         {
-          "name": "POST /calls/livekit/{id}/end — Завершить LiveKit-звонок",
+          "name": "POST /calls/livekit/{id}/end — Завершить/отклонить LiveKit-звонок",
           "request": {
             "method": "POST",
             "header": [
@@ -2946,14 +3304,34 @@
               }
             ],
             "url": "{{base_url}}/calls/livekit/{{call_id}}/end",
-            "description": "Только инициатор. Комната LiveKit удаляется, собеседникам приходит событие call.ended."
+            "description": "Доступно любому участнику чата. Не-инициатор → reason:\"declined\"; повторный вызов идемпотентен (200). Комната LiveKit удаляется (best-effort), звонок → status:\"ended\" + ended_at, событие call.ended {call_id, chat_id, status, ended_by, reason, ended_at}. Зависшие звонки закрываются cleanup-воркером (RTC_CALL_STALE_TTL, по умолчанию 2m) со status:\"missed\", reason:\"timeout\"."
+          }
+        },
+        {
+          "name": "POST /calls/livekit/{{call_id}}/decline — Отклонить/завершить LiveKit-звонок (алиас /end)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}",
+                "type": "text"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": "{{base_url}}/calls/livekit/{{call_id}}/decline",
+            "description": "Алиас POST /calls/livekit/{id}/end: доступен любому участнику чата, не-инициатор получает reason:\"declined\", повторный вызов идемпотентен (200). Комната LiveKit удаляется (best-effort), звонок → status:\"ended\" с ended_at, рассылается call.ended {call_id, chat_id, status, ended_by, reason, ended_at}. Для вызова нужен call_id из «Начать звонок через LiveKit»."
           }
         }
       ]
     },
     {
       "name": "12. Realtime — WebSocket и Socket.IO",
-      "description": "Push-события в реальном времени. /ws — raw WebSocket, /socket.io — Socket.IO (протокол v2 / Engine.IO v3, те же события). Внутри описаны все типы событий.",
+      "description": "Push-события в реальном времени. /ws — raw WebSocket, /socket.io — Socket.IO (протокол v2 / Engine.IO v3, те же события: chat.*, message.*, call.*, presence, user.status, profile.updated, notification, admin.broadcast и др.).",
       "item": [
         {
           "name": "WS /ws — основной канал realtime (raw WebSocket)",
@@ -2976,7 +3354,7 @@
                 }
               ]
             },
-            "description": "ЭТО WEBSOCKET-ЗАПРОС — Postman откроет вкладку WebSocket, а не Send.\n1) Нажмите Connect.\n2) В соседнем окне отправьте сообщение (папка «06. Messages» -> «Отправить сообщение») — событие message.new придёт сюда.\n\nТокен передаётся query-параметром (браузерный WebSocket не умеет заголовки). Для второго клиента заведите второй токен (access_token_2) и подставьте его в URL.\n\nСобытия, которые сервер шлёт в канал (все имеют вид {\"type\":\"<event>\",\"payload\":{...}}):\n  • message.new              — новое сообщение (payload: объект сообщения)\n  • message.edited           — сообщение отредактировано\n  • message.deleted_for_all  — сообщение удалено у всех {message_id, chat_id}\n  • message.read             — сообщение прочитано {chat_id, message_id, user_id}\n  • message.typing           — «печатает…» {chat_id, user_id, typing:true}\n  • user.status              — смена статуса (online|dnd|invisible) {user_id, status}\n  • presence                 — пользователь появился/исчез в сети {user_id, online}\n  • call.started             — начался звонок (payload: объект звонка)\n  • call.signal              — WebRTC-сигналинг {from, type, chat_id, data}\n  • call.ended               — звонок завершён {call_id, chat_id}\n  • call.joined              — участник присоединился {call_id, user_id}\n  • call.participant_muted   — мьют участника {call_id, user_id, kind, muted}\n  • notification             — новое in-app уведомление (payload: уведомление)\n  • profile.updated          — профиль обновлён {user_id, fields, user}\n  • auth.code_sent           — код подтверждения отправлен {email, purpose}\n  • admin.broadcast          — рассылка от админа {title, body}\n\nКлиент -> сервер: сервер игнорирует входящие фреймы (кроме сигналинга на /calls/ws); «печатает…» отправляется HTTP-запросом POST /chats/{chat_id}/typing.\nСервер шлёт ping каждые 30 секунд."
+            "description": "ЭТО WEBSOCKET-ЗАПРОС — Postman откроет вкладку WebSocket, а не Send.\n1) Нажмите Connect.\n2) В соседнем окне отправьте сообщение (папка «06. Messages» -> «Отправить сообщение») — событие message.new придёт сюда.\n\nТокен передаётся query-параметром (браузерный WebSocket не умеет заголовки). Для второго клиента заведите второй токен (access_token_2) и подставьте его в URL.\n\nСобытия, которые сервер шлёт в канал (все имеют вид {\"type\":\"<event>\",\"payload\":{...}}):\n  • chat.created              — чат создан {chat_id, chat, created_by?}\n  • chat.updated              — чат изменён {chat_id, chat, updated_by, fields, ...}\n  • chat.participant_added    — участник добавлен/вступил {chat_id, chat, user_id, added_by, joined?}\n  • chat.participant_removed  — участник удалён {chat_id, chat, user_id, removed_by}\n  • chat.left                 — выход из чата {chat_id, chat, user_id, new_owner_id?}\n  • chat.pinned / chat.unpinned     — {chat_id, chat, user_id, pinned}\n  • chat.archived / chat.unarchived — {chat_id, chat, user_id, archived}\n  • message.new               — новое сообщение (payload: PublicMessage)\n  • message.edited            — сообщение отредактировано (payload: PublicMessage)\n  • message.deleted           — удалено у себя/для всех {chat_id, message_id, user_id, deleted_for_all, ...}\n  • message.deleted_for_all   — удалено для всех {chat_id, message_id, user_id}\n  • message.read              — прочитано {chat_id, message_id, reader_id, user_id}\n  • message.reaction          — реакция {chat_id, message_id, emoji, user_id, action:add|remove, reactions:[...]}\n  • message.pinned / message.unpinned — {chat_id, message_id, user_id, pinned}\n  • message.typing            — «печатает…» {chat_id, user_id, typing:true}\n  • call.started              — звонок начат {call, call_id, chat_id, initiator, initiator_id, room_name?}\n  • call.joined               — участник присоединился {call_id, user_id}\n  • call.signal               — WebRTC-сигналинг {from, type, chat_id, data}\n  • call.participant_muted    — мьют {call_id, user_id, kind, muted}\n  • call.ended                — звонок завершён/отклонён/TTL {call_id, chat_id, status, ended_by, reason, ended_at?}\n  • notification              — in-app уведомление (payload: Notification)\n  • presence                  — присутствие {user_id, online, last_seen_at}\n  • user.status               — статус/присутствие {user_id, status?, online, last_seen_at}\n  • profile.updated           — профиль обновлён {user_id, fields, user}\n  • auth.code_sent            — код на email {email, purpose}\n  • admin.broadcast           — рассылка админа {title, body}\n\npresence/user.status: last_seen_at=null когда online, ISO-время когда offline; invisible/online_visible=false скрывают присутствие (online:false, last_seen_at:null).\nКлиент -> сервер: сервер игнорирует входящие фреймы (кроме сигналинга на /calls/ws); «печатает…» отправляется HTTP-запросом POST /chats/{chat_id}/typing.\nСервер шлёт ping каждые 30 секунд. Полная таблица — WEBSOCKET.md."
           },
           "protocolProfileBehavior": {
             "disableBodyPruning": true
@@ -3038,7 +3416,7 @@
                 }
               ]
             },
-            "description": "ЭТО WEBSOCKET-ЗАПРОС — Postman откроет вкладку WebSocket.\nHandshake: сервер отвечает 0{\"sid\":\"...\",\"pingInterval\":20000,...}\nДалее подтвердите соединение с namespace «/» — отправьте вручную кадр «40» (в Postman: поле Message -> «40»). Сервер ответит «40» (ack) и пришлёт события в формате 42[\"message.new\",{...}] — те же события, что и на /ws.\nПинг-кадры «2» от сервера отвечайте кадром «3».\n\nСобытия, которые сервер шлёт в канал (все имеют вид {\"type\":\"<event>\",\"payload\":{...}}):\n  • message.new              — новое сообщение (payload: объект сообщения)\n  • message.edited           — сообщение отредактировано\n  • message.deleted_for_all  — сообщение удалено у всех {message_id, chat_id}\n  • message.read             — сообщение прочитано {chat_id, message_id, user_id}\n  • message.typing           — «печатает…» {chat_id, user_id, typing:true}\n  • user.status              — смена статуса (online|dnd|invisible) {user_id, status}\n  • presence                 — пользователь появился/исчез в сети {user_id, online}\n  • call.started             — начался звонок (payload: объект звонка)\n  • call.signal              — WebRTC-сигналинг {from, type, chat_id, data}\n  • call.ended               — звонок завершён {call_id, chat_id}\n  • call.joined              — участник присоединился {call_id, user_id}\n  • call.participant_muted   — мьют участника {call_id, user_id, kind, muted}\n  • notification             — новое in-app уведомление (payload: уведомление)\n  • profile.updated          — профиль обновлён {user_id, fields, user}\n  • auth.code_sent           — код подтверждения отправлен {email, purpose}\n  • admin.broadcast          — рассылка от админа {title, body}\n\nКлиент -> сервер: сервер игнорирует входящие фреймы (кроме сигналинга на /calls/ws); «печатает…» отправляется HTTP-запросом POST /chats/{chat_id}/typing.\nСервер шлёт ping каждые 30 секунд."
+            "description": "ЭТО WEBSOCKET-ЗАПРОС — Postman откроет вкладку WebSocket.\nHandshake: сервер отвечает 0{\"sid\":\"...\",\"pingInterval\":20000,...}\nДалее подтвердите соединение с namespace «/» — отправьте вручную кадр «40» (в Postman: поле Message -> «40»). Сервер ответит «40» (ack) и пришлёт события в формате 42[\"message.new\",{...}] — те же события, что и на /ws.\nПинг-кадры «2» от сервера отвечайте кадром «3».\n\nСобытия, которые сервер шлёт в канал (все имеют вид {\"type\":\"<event>\",\"payload\":{...}}):\n  • chat.created              — чат создан {chat_id, chat, created_by?}\n  • chat.updated              — чат изменён {chat_id, chat, updated_by, fields, ...}\n  • chat.participant_added    — участник добавлен/вступил {chat_id, chat, user_id, added_by, joined?}\n  • chat.participant_removed  — участник удалён {chat_id, chat, user_id, removed_by}\n  • chat.left                 — выход из чата {chat_id, chat, user_id, new_owner_id?}\n  • chat.pinned / chat.unpinned     — {chat_id, chat, user_id, pinned}\n  • chat.archived / chat.unarchived — {chat_id, chat, user_id, archived}\n  • message.new               — новое сообщение (payload: PublicMessage)\n  • message.edited            — сообщение отредактировано (payload: PublicMessage)\n  • message.deleted           — удалено у себя/для всех {chat_id, message_id, user_id, deleted_for_all, ...}\n  • message.deleted_for_all   — удалено для всех {chat_id, message_id, user_id}\n  • message.read              — прочитано {chat_id, message_id, reader_id, user_id}\n  • message.reaction          — реакция {chat_id, message_id, emoji, user_id, action:add|remove, reactions:[...]}\n  • message.pinned / message.unpinned — {chat_id, message_id, user_id, pinned}\n  • message.typing            — «печатает…» {chat_id, user_id, typing:true}\n  • call.started              — звонок начат {call, call_id, chat_id, initiator, initiator_id, room_name?}\n  • call.joined               — участник присоединился {call_id, user_id}\n  • call.signal               — WebRTC-сигналинг {from, type, chat_id, data}\n  • call.participant_muted    — мьют {call_id, user_id, kind, muted}\n  • call.ended                — звонок завершён/отклонён/TTL {call_id, chat_id, status, ended_by, reason, ended_at?}\n  • notification              — in-app уведомление (payload: Notification)\n  • presence                  — присутствие {user_id, online, last_seen_at}\n  • user.status               — статус/присутствие {user_id, status?, online, last_seen_at}\n  • profile.updated           — профиль обновлён {user_id, fields, user}\n  • auth.code_sent            — код на email {email, purpose}\n  • admin.broadcast           — рассылка админа {title, body}\n\npresence/user.status: last_seen_at=null когда online, ISO-время когда offline; invisible/online_visible=false скрывают присутствие (online:false, last_seen_at:null).\nКлиент -> сервер: сервер игнорирует входящие фреймы (кроме сигналинга на /calls/ws); «печатает…» отправляется HTTP-запросом POST /chats/{chat_id}/typing.\nСервер шлёт ping каждые 30 секунд. Полная таблица — WEBSOCKET.md."
           },
           "protocolProfileBehavior": {
             "disableBodyPruning": true
@@ -4656,7 +5034,7 @@
       "description": "Операции, которые удаляют данные или выбрасывают вас из чата. Вынесены в конец, чтобы не ломать остальные папки при последовательном прогоне: выход из чата, удаление сообщений, очистка истории, удаление аккаунта.",
       "item": [
         {
-          "name": "DELETE /chats/{chat_id}/messages/{id}/admin — Удалить сообщение у всех (админ чата)",
+          "name": "DELETE /chats/{chat_id}/messages/{id}/admin — Удалить сообщение у всех (админ/владелец чата)",
           "request": {
             "method": "DELETE",
             "header": [
@@ -4672,7 +5050,7 @@
               }
             ],
             "url": "{{base_url}}/chats/{{chat_id}}/messages/{{message_id}}/admin",
-            "description": ""
+            "description": "В пределах MESSAGE_DELETE_FOR_ALL_WINDOW; проставляет deleted_for_all_at и рассылает message.deleted_for_all + message.deleted (deleted_for_all:true)."
           }
         },
         {
@@ -4712,7 +5090,7 @@
               }
             ],
             "url": "{{base_url}}/messages/{{message_id}}",
-            "description": ""
+            "description": "Soft-delete для текущего пользователя; рассылает message.deleted."
           }
         },
         {
@@ -4732,7 +5110,7 @@
               }
             ],
             "url": "{{base_url}}/chats/{{chat_id}}/leave",
-            "description": "Пользователь выходит из чата. Операция разрушающая — она в папке Cleanup."
+            "description": "Выход из чата (событие chat.left). Если уходит owner, владение автоматически передаётся следующему участнику (в событии new_owner_id). Разрушающая операция — она в папке Cleanup."
           }
         },
         {
@@ -4841,6 +5219,10 @@
     },
     {
       "key": "media_url",
+      "value": ""
+    },
+    {
+      "key": "invite_code",
       "value": ""
     }
   ]

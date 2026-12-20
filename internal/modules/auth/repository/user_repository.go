@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jeogram/messenger/internal/modules/auth/domain"
@@ -90,6 +91,23 @@ func (r *UserRepository) GetByPhone(ctx context.Context, phone string) (*domain.
 
 func (r *UserRepository) Update(ctx context.Context, u *domain.User) error {
 	return r.db.WithContext(ctx).Save(u).Error
+}
+
+// SetLastSeen persists the last time the user was seen online.
+func (r *UserRepository) SetLastSeen(ctx context.Context, id string, at time.Time) error {
+	return r.db.WithContext(ctx).Model(&domain.User{}).
+		Where("id = ?", id).
+		UpdateColumn("last_seen_at", at).Error
+}
+
+// GetByIDs returns users matching the given ids (missing ids are skipped).
+func (r *UserRepository) GetByIDs(ctx context.Context, ids []string) ([]domain.User, error) {
+	var users []domain.User
+	if len(ids) == 0 {
+		return users, nil
+	}
+	err := r.db.WithContext(ctx).Where("id IN ?", ids).Find(&users).Error
+	return users, err
 }
 
 // Delete удаляет аккаунт пользователя по id.

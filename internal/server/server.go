@@ -159,18 +159,53 @@ func New(cfg *config.Config, db *gorm.DB, redis *cache.Redis, producer *events.P
 	phoneSvc := phoneservice.NewPhoneService(db)
 	adminH := adminhandler.NewAdminHandler(db, jwtSvc, cfg.Admin.UserIDs, broadcaster)
 
-	// Presence: при появлении/исчезновении пользователя в сети сообщаем его
-	// контактам (событие presence).
+	userSvc.SetHub(hub)
+	userSvc.SetBroadcaster(broadcaster)
+	userSvc.SetMediaService(mediaSvc)
+	chatSvc.SetBroadcaster(broadcaster)
+	chatSvc.SetMediaService(mediaSvc)
+	chatSvc.SetMessageRepository(msgRepo)
+	chatSvc.SetUserRepository(userRepo)
+	contactSvc.SetPresenceProvider(userSvc.PresenceFor)
+	callSvc.SetBroadcaster(broadcaster)
+
+	// Presence: при появлении/исчезновении пользователя в сети обновляем
+	// last_seen_at и сообщаем контактам и собеседникам (presence + user.status).
 	hub.SetPresenceHook(func(userID string, online bool) {
 		ctx := context.Background()
-		contactIDs, err := contactSvc.ListIDs(ctx, userID)
-		if err != nil || len(contactIDs) == 0 {
-			return
+		// Presence-hook выполняется в горутине: событие offline может прийти
+		// раньше, чем завершится online-хук (или пользователь успеет
+		// переподключиться). Если сейчас офлайн — всегда фиксируем last_seen_at,
+		// чтобы присутствие никогда не отдавало offline с null.
+		if !online || !hub.IsOnline(userID) {
+			_ = userRepo.SetLastSeen(ctx, userID, time.Now())
 		}
-		broadcaster.SendToUsers(contactIDs, ws.Outbound{
-			Type:    "presence",
-			Payload: map[string]interface{}{"user_id": userID, "online": online},
-		})
+		visOnline, lastSeenAt := userSvc.PresenceFor(ctx, userID, "")
+		seen := map[string]bool{userID: true}
+		audience := []string{userID}
+		if contactIDs, err := contactSvc.ListIDs(ctx, userID); err == nil {
+			for _, id := range contactIDs {
+				if id != "" && !seen[id] {
+					seen[id] = true
+					audience = append(audience, id)
+				}
+			}
+		}
+		if coIDs, err := chatRepo.CoParticipantIDs(ctx, userID); err == nil {
+			for _, id := range coIDs {
+				if id != "" && !seen[id] {
+					seen[id] = true
+					audience = append(audience, id)
+				}
+			}
+		}
+		payload := map[string]interface{}{
+			"user_id":      userID,
+			"online":       visOnline,
+			"last_seen_at": lastSeenAt,
+		}
+		broadcaster.SendToUsers(audience, ws.Outbound{Type: "presence", Payload: payload})
+		broadcaster.SendToUsers(audience, ws.Outbound{Type: "user.status", Payload: payload})
 	})
 
 	// LiveKit integration
@@ -181,6 +216,7 @@ func New(cfg *config.Config, db *gorm.DB, redis *cache.Redis, producer *events.P
 		if err != nil {
 			log.Warn().Err(err).Msg("livekit init failed; falling back to WebRTC-only mode")
 		} else {
+			livekitSvc.SetBroadcaster(broadcaster)
 			livekitH = livekitsvc.NewHandler(livekitSvc, jwtSvc, redis, hub)
 		}
 	}
@@ -319,7 +355,8 @@ func (s *Server) Router() *chi.Mux {
 	return r
 }
 
-// StartWorkers запускает фоновые процессы (например, публикацию отложенных сообщений).
+// StartWorkers запускает фоновые процессы (публикацию отложенных сообщений,
+// очистку зависших звонков).
 func (s *Server) StartWorkers(ctx context.Context) {
 	go func() {
 		ticker := time.NewTicker(5 * time.Second)
@@ -334,6 +371,38 @@ func (s *Server) StartWorkers(ctx context.Context) {
 				} else if n > 0 {
 					log.Info().Int("count", n).Msg("published scheduled messages")
 				}
+			}
+		}
+	}()
+	go func() {
+		ttl := s.cfg.RTC.CallStaleTTL
+		if ttl <= 0 {
+			ttl = 2 * time.Minute
+		}
+		var activeCheck func(ctx context.Context, c calldomain.Call) bool
+		if s.livekitSvc != nil {
+			lk := s.livekitSvc
+			activeCheck = func(ctx context.Context, c calldomain.Call) bool {
+				return lk.HasActiveParticipants(ctx, c.ID)
+			}
+		}
+		cleanup := func() {
+			n, err := s.callSvc.CleanupStale(ctx, ttl, activeCheck)
+			if err != nil {
+				log.Error().Err(err).Msg("stale call cleanup error")
+			} else if n > 0 {
+				log.Info().Int("count", n).Msg("closed stale calls")
+			}
+		}
+		cleanup()
+		ticker := time.NewTicker(30 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				cleanup()
 			}
 		}
 	}()

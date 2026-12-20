@@ -13,6 +13,7 @@ type User struct {
 	PasswordHash     string    `gorm:"size:255" json:"-"`
 	DisplayName      string    `gorm:"size:128" json:"display_name"`
 	AvatarURL        string    `gorm:"size:512" json:"avatar_url"`
+	Bio              string    `gorm:"type:text" json:"bio,omitempty"`
 	EmailVerified    bool      `json:"email_verified"`
 	PhoneVerified    bool      `json:"phone_verified"`
 	TwoFactorEnabled bool      `json:"two_factor_enabled"`
@@ -72,22 +73,40 @@ type AuthResult struct {
 
 // PublicUser is the safe projection of a User.
 type PublicUser struct {
-	ID            string `json:"id"`
-	Email         string `json:"email"`
-	Username      string `json:"username"`
-	DisplayName   string `json:"display_name"`
-	AvatarURL     string `json:"avatar_url"`
-	Phone         string `json:"phone,omitempty"`
-	EmailVerified bool   `json:"email_verified"`
-	PhoneVerified bool   `json:"phone_verified"`
-	Status        string `json:"status"`
-	Role          string `json:"role"`
-	CreatedAt     string `json:"created_at"`
+	ID            string  `json:"id"`
+	Email         string  `json:"email"`
+	Username      string  `json:"username"`
+	DisplayName   string  `json:"display_name"`
+	AvatarURL     string  `json:"avatar_url"`
+	Bio           *string `json:"bio"`
+	Phone         string  `json:"phone,omitempty"`
+	EmailVerified bool    `json:"email_verified"`
+	PhoneVerified bool    `json:"phone_verified"`
+	Status        string  `json:"status"`
+	Role          string  `json:"role"`
+	Online        bool    `json:"online"`
+	LastSeenAt    *string `json:"last_seen_at"`
+	CreatedAt     string  `json:"created_at"`
+}
+
+// PublicProfile is the privacy-safe profile returned by GET /users/{id}.
+// It never includes email, phone or verification details.
+type PublicProfile struct {
+	ID          string  `json:"id"`
+	Username    string  `json:"username"`
+	DisplayName string  `json:"display_name"`
+	AvatarURL   string  `json:"avatar_url"`
+	Bio         *string `json:"bio"`
+	Status      string  `json:"status"`
+	Role        string  `json:"role"`
+	Online      bool    `json:"online"`
+	LastSeenAt  *string `json:"last_seen_at"`
+	CreatedAt   string  `json:"created_at"`
 }
 
 // ToPublic converts a User to its public form.
 func ToPublic(u *User) *PublicUser {
-	return &PublicUser{
+	out := &PublicUser{
 		ID:            u.ID,
 		Email:         u.Email,
 		Username:      u.Username,
@@ -98,6 +117,37 @@ func ToPublic(u *User) *PublicUser {
 		PhoneVerified: u.PhoneVerified,
 		Status:        u.Status,
 		Role:          u.Role,
-		CreatedAt:     u.CreatedAt.Format(time.RFC3339),
+		CreatedAt:     u.CreatedAt.UTC().Format(time.RFC3339),
 	}
+	if u.Bio != "" {
+		b := u.Bio
+		out.Bio = &b
+	}
+	if !u.LastSeenAt.IsZero() {
+		ls := u.LastSeenAt.UTC().Format(time.RFC3339)
+		out.LastSeenAt = &ls
+	}
+	return out
+}
+
+// ToPublicProfile converts a User to its privacy-safe public profile.
+func ToPublicProfile(u *User) *PublicProfile {
+	out := &PublicProfile{
+		ID:          u.ID,
+		Username:    u.Username,
+		DisplayName: u.DisplayName,
+		AvatarURL:   u.AvatarURL,
+		Status:      u.Status,
+		Role:        u.Role,
+		CreatedAt:   u.CreatedAt.UTC().Format(time.RFC3339),
+	}
+	if u.Bio != "" {
+		b := u.Bio
+		out.Bio = &b
+	}
+	if !u.LastSeenAt.IsZero() {
+		ls := u.LastSeenAt.UTC().Format(time.RFC3339)
+		out.LastSeenAt = &ls
+	}
+	return out
 }

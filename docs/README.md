@@ -25,11 +25,11 @@
 | Раздел | Файл | О чём |
 | --- | --- | --- |
 | 🔐 Аутентификация и доступ | [api/auth.md](api/auth.md) | register/login, OTP, 2FA, смена учётных данных, сессии |
-| 👤 Пользователи и контакты | [api/users.md](api/users.md) | профиль, настройки, блокировки, присутствие, GDPR-экспорт |
-| 💬 Чаты | [api/chats.md](api/chats.md) | приватные/групповые, роли, mute, unread, E2EE, закрепы |
-| ✉️ Сообщения и медиа | [api/messages.md](api/messages.md) | отправка, ответы, реакции, поиск, пересылка, загрузка файлов |
-| 📡 Realtime | [api/realtime.md](api/realtime.md) · [../WEBSOCKET.md](../WEBSOCKET.md) | raw WebSocket `/ws`, список событий |
-| 📞 Звонки | [api/calls.md](api/calls.md) | LiveKit, запись, WebRTC-сигналинг, STUN/TURN |
+| 👤 Пользователи и контакты | [api/users.md](api/users.md) | публичный профиль, аватар, `bio`, настройки (`online_visible`), контакты, присутствие, GDPR-экспорт |
+| 💬 Чаты | [api/chats.md](api/chats.md) | приватные/групповые, описание, инвайты/вступление, участники, роли и передача владельца, аватар, архив/pin/mute, read receipts, E2EE |
+| ✉️ Сообщения и медиа | [api/messages.md](api/messages.md) | отправка, GIF/стикеры, ответы, реакции, read receipts, поиск, пересылка, загрузка файлов, поиск GIF (Tenor) |
+| 📡 Realtime | [api/realtime.md](api/realtime.md) · [../WEBSOCKET.md](../WEBSOCKET.md) · [../SOCKETIO.md](../SOCKETIO.md) | raw WebSocket `/ws`, Socket.IO, полный список событий |
+| 📞 Звонки | [api/calls.md](api/calls.md) | LiveKit, запись, WebRTC-сигналинг, STUN/TURN, завершение/отклонение, stale cleanup |
 | 🔔 Уведомления | [api/notifications.md](api/notifications.md) | push-токены, in-app лента |
 | 🔒 E2EE | [api/e2ee.md](api/e2ee.md) | prekey-бандлы для сквозного шифрования |
 | 📱 Телеметрия телефона | [api/phone.md](api/phone.md) | 17 категорий данных с устройства (batch) |
@@ -45,11 +45,11 @@
   <img src="assets/flow.svg" width="100%" alt="Быстрый старт"/>
 </p>
 
-1. **Запустите стек** — см. [api/deployment.md](api/deployment.md) (или `docker compose up -d --build app postgres`).
+1. **Запустите стек** — см. [api/deployment.md](api/deployment.md) (Windows: `start.cmd`; вручную: `docker compose -f docker-compose.lite.yml up -d --build`). Задайте `PUBLIC_BASE_URL` для мобильного клиента.
 2. **Авторизуйтесь** — [api/auth.md](api/auth.md): `POST /auth/register` → `POST /auth/login`.
 3. **Создайте чат** — [api/chats.md](api/chats.md): `POST /chats/private`.
 4. **Отправьте сообщение** — [api/messages.md](api/messages.md): `POST /messages`.
-5. **Подключите realtime** — [api/realtime.md](api/realtime.md): `ws://localhost:8080/ws?token=...`.
+5. **Подключите realtime** — [api/realtime.md](api/realtime.md): `ws://<host>:8080/ws?token=...`.
 
 ## 🧪 Быстрая проверка без Postman
 

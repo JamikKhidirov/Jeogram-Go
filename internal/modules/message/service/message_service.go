@@ -64,21 +64,58 @@ func (s *MessageService) invalidateMsgCache(ctx context.Context, chatID string) 
 	}
 }
 
+// invalidateChatListCaches drops cached chat lists for all chat participants
+// (unread counts and last-message previews change with message mutations).
+func (s *MessageService) invalidateChatListCaches(ctx context.Context, chatID string) {
+	if s.redis == nil {
+		return
+	}
+	if participants, err := s.chats.Participants(ctx, chatID); err == nil && len(participants) > 0 {
+		keys := make([]string, 0, len(participants)*3)
+		for _, p := range participants {
+			base := "chats:user:" + p
+			keys = append(keys, base, base+":archived:true", base+":archived:false")
+		}
+		_ = s.redis.Del(ctx, keys...)
+	}
+}
+
+// invalidateAfterChange invalidates both message list and chat list caches.
+func (s *MessageService) invalidateAfterChange(ctx context.Context, chatID string) {
+	s.invalidateMsgCache(ctx, chatID)
+	s.invalidateChatListCaches(ctx, chatID)
+}
+
+// requireChatParticipant ensures the chat exists (chatrepo.ErrChatNotFound)
+// and the user is one of its participants (ErrForbidden otherwise).
+func (s *MessageService) requireChatParticipant(ctx context.Context, chatID, userID string) error {
+	if _, err := s.chats.Get(ctx, chatID); err != nil {
+		return err
+	}
+	ok, err := s.chats.IsParticipant(ctx, chatID, userID)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return ErrForbidden
+	}
+	return nil
+}
+
 // Send stores a message and publishes a MessageCreated event to Kafka.
 // Если указан scheduled_at в будущем, сообщение сохраняется со статусом
 // "scheduled" и публикуется фоновым воркером в назначенное время.
 func (s *MessageService) Send(ctx context.Context, senderID string, req domain.SendMessageRequest) (*domain.PublicMessage, error) {
-	ok, err := s.chats.IsParticipant(ctx, req.ChatID, senderID)
-	if err != nil {
+	if err := s.requireChatParticipant(ctx, req.ChatID, senderID); err != nil {
 		return nil, err
-	}
-	if !ok {
-		return nil, ErrForbidden
 	}
 	if req.Type == string(domain.TypeText) && req.Text == "" {
 		return nil, errors.New("text is required for text messages")
 	}
-	if (req.Type == string(domain.TypeVoice) || req.Type == string(domain.TypeImage)) && req.MediaURL == "" {
+	if req.Type != string(domain.TypeText) && !isValidMessageType(domain.MessageType(req.Type)) {
+		return nil, errors.New("unsupported message type")
+	}
+	if req.Type != string(domain.TypeText) && req.MediaURL == "" {
 		return nil, errors.New("media_url is required for media messages")
 	}
 
@@ -106,7 +143,7 @@ func (s *MessageService) Send(ctx context.Context, senderID string, req domain.S
 	if err := s.repo.Create(ctx, msg); err != nil {
 		return nil, err
 	}
-	s.invalidateMsgCache(ctx, req.ChatID)
+	s.invalidateAfterChange(ctx, req.ChatID)
 	if err := s.chats.Touch(ctx, req.ChatID); err != nil {
 		log.Warn().Err(err).Msg("could not touch chat")
 	}
@@ -168,7 +205,7 @@ func (s *MessageService) PublishDueScheduled(ctx context.Context) (int, error) {
 			log.Error().Err(err).Msg("scheduled message publish failed")
 			continue
 		}
-		s.invalidateMsgCache(ctx, msg.ChatID)
+		s.invalidateAfterChange(ctx, msg.ChatID)
 		if err := s.chats.Touch(ctx, msg.ChatID); err != nil {
 			log.Warn().Err(err).Msg("could not touch chat for scheduled message")
 		}
@@ -181,12 +218,8 @@ func (s *MessageService) PublishDueScheduled(ctx context.Context) (int, error) {
 // List returns messages for a chat (access-checked), с реакциями/закрепами/ответами.
 // Результат кэшируется в Redis по ключу страницы.
 func (s *MessageService) List(ctx context.Context, chatID, userID string, limit, offset int) ([]domain.PublicMessage, error) {
-	ok, err := s.chats.IsParticipant(ctx, chatID, userID)
-	if err != nil {
+	if err := s.requireChatParticipant(ctx, chatID, userID); err != nil {
 		return nil, err
-	}
-	if !ok {
-		return nil, ErrForbidden
 	}
 	if limit <= 0 || limit > 100 {
 		limit = 50
@@ -235,7 +268,7 @@ func (s *MessageService) Edit(ctx context.Context, messageID, userID, text strin
 	if err := s.repo.Update(ctx, msg); err != nil {
 		return nil, err
 	}
-	s.invalidateMsgCache(ctx, msg.ChatID)
+	s.invalidateAfterChange(ctx, msg.ChatID)
 	if s.hub != nil {
 		if pm, err := s.toPublic(ctx, msg); err == nil {
 			if participants, perr := s.chats.Participants(ctx, msg.ChatID); perr == nil {
@@ -260,7 +293,8 @@ func (s *MessageService) Delete(ctx context.Context, messageID, userID string) e
 	if err := s.repo.Update(ctx, msg); err != nil {
 		return err
 	}
-	s.invalidateMsgCache(ctx, msg.ChatID)
+	s.invalidateAfterChange(ctx, msg.ChatID)
+	s.emitMessageDeleted(ctx, msg, userID, false)
 	return nil
 }
 
@@ -282,18 +316,30 @@ func (s *MessageService) Get(ctx context.Context, messageID, userID string) (*do
 
 // MarkRead records read receipts for the given messages and notifies the chat.
 func (s *MessageService) MarkRead(ctx context.Context, chatID, userID string, ids []string) error {
-	ok, err := s.chats.IsParticipant(ctx, chatID, userID)
+	_, err := s.MarkReadCount(ctx, chatID, userID, ids)
+	return err
+}
+
+// MarkReadCount records read receipts for messages belonging to the chat and
+// returns how many messages were newly updated. It notifies all participants
+// with message.read and invalidates caches.
+func (s *MessageService) MarkReadCount(ctx context.Context, chatID, userID string, ids []string) (int, error) {
+	if err := s.requireChatParticipant(ctx, chatID, userID); err != nil {
+		return 0, err
+	}
+	valid, err := s.repo.FilterIDsInChat(ctx, chatID, ids)
 	if err != nil {
-		return err
+		return 0, err
 	}
-	if !ok {
-		return ErrForbidden
+	if len(valid) == 0 {
+		return 0, nil
 	}
-	if err := s.repo.SaveReadReceipts(ctx, userID, ids); err != nil {
-		return err
+	if err := s.repo.SaveReadReceipts(ctx, userID, valid); err != nil {
+		return 0, err
 	}
-	s.notifyRead(ctx, chatID, userID, ids)
-	return nil
+	s.invalidateAfterChange(ctx, chatID)
+	s.notifyRead(ctx, chatID, userID, valid)
+	return len(valid), nil
 }
 
 // notifyRead рассылает событие message.read участникам чата.
@@ -312,6 +358,7 @@ func (s *MessageService) notifyRead(ctx context.Context, chatID, userID string, 
 				"chat_id":    chatID,
 				"message_id": id,
 				"user_id":    userID,
+				"reader_id":  userID,
 			},
 		})
 	}
@@ -328,17 +375,14 @@ func (s *MessageService) MarkReadOne(ctx context.Context, userID, messageID stri
 	if err != nil {
 		return err
 	}
-	return s.MarkRead(ctx, msg.ChatID, userID, []string{messageID})
+	_, err = s.MarkReadCount(ctx, msg.ChatID, userID, []string{messageID})
+	return err
 }
 
 // ListPinned возвращает закреплённые сообщения чата.
 func (s *MessageService) ListPinned(ctx context.Context, userID, chatID string, limit int) ([]domain.PublicMessage, error) {
-	ok, err := s.chats.IsParticipant(ctx, chatID, userID)
-	if err != nil {
+	if err := s.requireChatParticipant(ctx, chatID, userID); err != nil {
 		return nil, err
-	}
-	if !ok {
-		return nil, ErrForbidden
 	}
 	msgs, err := s.repo.ListPinned(ctx, chatID, limit)
 	if err != nil {
@@ -349,28 +393,20 @@ func (s *MessageService) ListPinned(ctx context.Context, userID, chatID string, 
 
 // ClearHistory мягко удаляет всю историю сообщений чата.
 func (s *MessageService) ClearHistory(ctx context.Context, userID, chatID string) error {
-	ok, err := s.chats.IsParticipant(ctx, chatID, userID)
-	if err != nil {
+	if err := s.requireChatParticipant(ctx, chatID, userID); err != nil {
 		return err
-	}
-	if !ok {
-		return ErrForbidden
 	}
 	if err := s.repo.DeleteAll(ctx, chatID); err != nil {
 		return err
 	}
-	s.invalidateMsgCache(ctx, chatID)
+	s.invalidateAfterChange(ctx, chatID)
 	return nil
 }
 
 // ListMedia возвращает медиа-сообщения чата.
 func (s *MessageService) ListMedia(ctx context.Context, userID, chatID string, limit int) ([]domain.PublicMessage, error) {
-	ok, err := s.chats.IsParticipant(ctx, chatID, userID)
-	if err != nil {
+	if err := s.requireChatParticipant(ctx, chatID, userID); err != nil {
 		return nil, err
-	}
-	if !ok {
-		return nil, ErrForbidden
 	}
 	msgs, err := s.repo.ListMedia(ctx, chatID, limit)
 	if err != nil {
@@ -379,19 +415,27 @@ func (s *MessageService) ListMedia(ctx context.Context, userID, chatID string, l
 	return s.toPublicBulk(ctx, msgs)
 }
 
-// DeleteForAll удаляет сообщение для всех участников (только admin/owner чата).
+// DeleteForAll удаляет сообщение для всех участников (sender или admin/owner чата).
 // Удаление для всех возможно только в пределах окна после создания сообщения.
 func (s *MessageService) DeleteForAll(ctx context.Context, chatID, messageID, requester string) error {
-	admin, err := s.chats.IsAdmin(ctx, chatID, requester)
-	if err != nil {
+	if err := s.requireChatParticipant(ctx, chatID, requester); err != nil {
 		return err
-	}
-	if !admin {
-		return ErrForbidden
 	}
 	msg, err := s.repo.Get(ctx, messageID)
 	if err != nil {
 		return err
+	}
+	if msg.ChatID != chatID {
+		return msgrepo.ErrMessageNotFound
+	}
+	if msg.SenderID != requester {
+		admin, err := s.chats.IsAdmin(ctx, chatID, requester)
+		if err != nil {
+			return err
+		}
+		if !admin {
+			return ErrForbidden
+		}
 	}
 	if s.msgCfg.DeleteForAllWindow > 0 && time.Since(msg.CreatedAt) > s.msgCfg.DeleteForAllWindow {
 		return errors.New("delete-for-all window expired")
@@ -401,13 +445,25 @@ func (s *MessageService) DeleteForAll(ctx context.Context, chatID, messageID, re
 	if err := s.repo.Update(ctx, msg); err != nil {
 		return err
 	}
-	s.invalidateMsgCache(ctx, msg.ChatID)
+	s.invalidateAfterChange(ctx, chatID)
 	if s.hub != nil {
 		if participants, perr := s.chats.Participants(ctx, chatID); perr == nil {
-			s.hub.SendToUsers(participants, ws.Outbound{Type: "message.deleted_for_all", Payload: map[string]interface{}{
-				"message_id": messageID,
+			payload := map[string]interface{}{
 				"chat_id":    chatID,
-			}})
+				"message_id": messageID,
+				"user_id":    requester,
+			}
+			s.hub.SendToUsers(participants, ws.Outbound{Type: "message.deleted_for_all", Payload: payload})
+			deleted := map[string]interface{}{
+				"chat_id":         chatID,
+				"message_id":      messageID,
+				"user_id":         requester,
+				"deleted_for_all": true,
+			}
+			if msg.DeletedForAllAt != nil {
+				deleted["deleted_for_all_at"] = msg.DeletedForAllAt.UTC().Format(time.RFC3339)
+			}
+			s.hub.SendToUsers(participants, ws.Outbound{Type: "message.deleted", Payload: deleted})
 		}
 	}
 	return nil
@@ -426,41 +482,127 @@ func (s *MessageService) React(ctx context.Context, messageID, userID, emoji str
 	if !ok {
 		return ErrForbidden
 	}
-	return s.repo.UpsertReaction(ctx, &domain.Reaction{MessageID: messageID, UserID: userID, Emoji: emoji})
+	if err := s.repo.UpsertReaction(ctx, &domain.Reaction{MessageID: messageID, UserID: userID, Emoji: emoji}); err != nil {
+		return err
+	}
+	s.invalidateMsgCache(ctx, msg.ChatID)
+	s.emitReaction(ctx, msg.ChatID, messageID, userID, emoji, "add")
+	return nil
 }
 
 // RemoveReaction удаляет реакцию пользователя.
 func (s *MessageService) RemoveReaction(ctx context.Context, messageID, userID, emoji string) error {
-	return s.repo.DeleteReaction(ctx, messageID, userID, emoji)
+	msg, err := s.repo.Get(ctx, messageID)
+	if err != nil {
+		return err
+	}
+	ok, err := s.chats.IsParticipant(ctx, msg.ChatID, userID)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return ErrForbidden
+	}
+	if err := s.repo.DeleteReaction(ctx, messageID, userID, emoji); err != nil {
+		return err
+	}
+	s.invalidateMsgCache(ctx, msg.ChatID)
+	s.emitReaction(ctx, msg.ChatID, messageID, userID, emoji, "remove")
+	return nil
+}
+
+func (s *MessageService) emitReaction(ctx context.Context, chatID, messageID, userID, emoji, action string) {
+	if s.hub == nil {
+		return
+	}
+	participants, err := s.chats.Participants(ctx, chatID)
+	if err != nil {
+		return
+	}
+	reactions, err := s.repo.ReactionsSummary(ctx, messageID)
+	if err != nil || reactions == nil {
+		reactions = []domain.ReactionSummary{}
+	}
+	s.hub.SendToUsers(participants, ws.Outbound{
+		Type: "message.reaction",
+		Payload: map[string]interface{}{
+			"chat_id":    chatID,
+			"message_id": messageID,
+			"emoji":      emoji,
+			"user_id":    userID,
+			"action":     action,
+			"reactions":  reactions,
+		},
+	})
 }
 
 // ListReactions возвращает агрегированные реакции по сообщению.
 func (s *MessageService) ListReactions(ctx context.Context, messageID string) ([]domain.ReactionSummary, error) {
-	return s.repo.ReactionsSummary(ctx, messageID)
+	reactions, err := s.repo.ReactionsSummary(ctx, messageID)
+	if err != nil {
+		return nil, err
+	}
+	if reactions == nil {
+		reactions = []domain.ReactionSummary{}
+	}
+	return reactions, nil
 }
 
 // Pin закрепляет сообщение в чате (участник чата).
 func (s *MessageService) Pin(ctx context.Context, chatID, messageID, userID string) error {
-	ok, err := s.chats.IsParticipant(ctx, chatID, userID)
+	if err := s.requireChatParticipant(ctx, chatID, userID); err != nil {
+		return err
+	}
+	msg, err := s.repo.Get(ctx, messageID)
 	if err != nil {
 		return err
 	}
-	if !ok {
-		return ErrForbidden
+	if msg.ChatID != chatID {
+		return msgrepo.ErrMessageNotFound
 	}
-	return s.repo.Pin(ctx, chatID, messageID, userID)
+	if err := s.repo.Pin(ctx, chatID, messageID, userID); err != nil {
+		return err
+	}
+	s.invalidateMsgCache(ctx, chatID)
+	s.emitPinEvent(ctx, "message.pinned", chatID, messageID, userID, true)
+	return nil
 }
 
 // Unpin снимает закрепление сообщения.
 func (s *MessageService) Unpin(ctx context.Context, chatID, messageID, userID string) error {
-	ok, err := s.chats.IsParticipant(ctx, chatID, userID)
+	if err := s.requireChatParticipant(ctx, chatID, userID); err != nil {
+		return err
+	}
+	msg, err := s.repo.Get(ctx, messageID)
 	if err != nil {
 		return err
 	}
-	if !ok {
-		return ErrForbidden
+	if msg.ChatID != chatID {
+		return msgrepo.ErrMessageNotFound
 	}
-	return s.repo.Unpin(ctx, chatID, messageID)
+	if err := s.repo.Unpin(ctx, chatID, messageID); err != nil {
+		return err
+	}
+	s.invalidateMsgCache(ctx, chatID)
+	s.emitPinEvent(ctx, "message.unpinned", chatID, messageID, userID, false)
+	return nil
+}
+
+func (s *MessageService) emitPinEvent(ctx context.Context, eventType, chatID, messageID, userID string, pinned bool) {
+	if s.hub == nil {
+		return
+	}
+	if participants, err := s.chats.Participants(ctx, chatID); err == nil {
+		s.hub.SendToUsers(participants, ws.Outbound{
+			Type: eventType,
+			Payload: map[string]interface{}{
+				"chat_id":    chatID,
+				"message_id": messageID,
+				"user_id":    userID,
+				"pinned":     pinned,
+			},
+		})
+	}
 }
 
 // Forward создаёт копию сообщения в другом чате (доступно участнику целевого чата).
@@ -469,12 +611,8 @@ func (s *MessageService) Forward(ctx context.Context, messageID, userID, targetC
 	if err != nil {
 		return nil, err
 	}
-	ok, err := s.chats.IsParticipant(ctx, targetChatID, userID)
-	if err != nil {
+	if err := s.requireChatParticipant(ctx, targetChatID, userID); err != nil {
 		return nil, err
-	}
-	if !ok {
-		return nil, ErrForbidden
 	}
 	copy := &domain.Message{
 		ChatID:   targetChatID,
@@ -482,25 +620,23 @@ func (s *MessageService) Forward(ctx context.Context, messageID, userID, targetC
 		Type:     src.Type,
 		Text:     src.Text,
 		MediaURL: src.MediaURL,
+		Status:   domain.StatusSent,
 	}
 	if err := s.repo.Create(ctx, copy); err != nil {
 		return nil, err
 	}
-	s.invalidateMsgCache(ctx, targetChatID)
+	s.invalidateAfterChange(ctx, targetChatID)
 	if err := s.chats.Touch(ctx, targetChatID); err != nil {
 		log.Warn().Err(err).Msg("could not touch chat")
 	}
+	s.deliver(ctx, copy)
 	return s.toPublic(ctx, copy)
 }
 
 // SearchInChat ищет текстовые сообщения в рамках чата.
 func (s *MessageService) SearchInChat(ctx context.Context, chatID, userID, query string, limit int) ([]domain.PublicMessage, error) {
-	ok, err := s.chats.IsParticipant(ctx, chatID, userID)
-	if err != nil {
+	if err := s.requireChatParticipant(ctx, chatID, userID); err != nil {
 		return nil, err
-	}
-	if !ok {
-		return nil, ErrForbidden
 	}
 	if limit <= 0 || limit > 100 {
 		limit = 50
@@ -582,9 +718,19 @@ func (s *MessageService) toPublic(ctx context.Context, m *domain.Message) (*doma
 			pm.ReplyPreview = &preview
 		}
 	}
-	if reactions, err := s.repo.ReactionsSummary(ctx, m.ID); err == nil {
+	if reactions, err := s.repo.ReactionsSummary(ctx, m.ID); err == nil && reactions != nil {
 		pm.Reactions = reactions
 	}
+	if pm.Reactions == nil {
+		pm.Reactions = []domain.ReactionSummary{}
+	}
+	pm.ReadBy = []string{}
+	if receipts, err := s.repo.ReadReceipts(ctx, []string{m.ID}); err == nil {
+		if readers := receipts[m.ID]; len(readers) > 0 {
+			pm.ReadBy = readers
+		}
+	}
+	applyReadState(pm, m.SenderID)
 	if pinned, err := s.repo.IsPinned(ctx, m.ID); err == nil {
 		pm.Pinned = pinned
 	}
@@ -608,6 +754,10 @@ func (s *MessageService) toPublicBulk(ctx context.Context, msgs []domain.Message
 		return nil, err
 	}
 	pinned, err := s.repo.IsPinnedBulk(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	receipts, err := s.repo.ReadReceipts(ctx, ids)
 	if err != nil {
 		return nil, err
 	}
@@ -658,11 +808,68 @@ func (s *MessageService) toPublicBulk(ctx context.Context, msgs []domain.Message
 				pm.ReplyPreview = &preview
 			}
 		}
-		if r, ok := reactions[m.ID]; ok {
+		pm.Reactions = []domain.ReactionSummary{}
+		if r, ok := reactions[m.ID]; ok && r != nil {
 			pm.Reactions = r
 		}
 		pm.Pinned = pinned[m.ID]
+		pm.ReadBy = []string{}
+		if readers := receipts[m.ID]; len(readers) > 0 {
+			pm.ReadBy = readers
+		}
+		applyReadState(&pm, m.SenderID)
 		out = append(out, pm)
 	}
 	return out, nil
+}
+
+// applyReadState derives the public status from persisted read receipts.
+func applyReadState(pm *domain.PublicMessage, senderID string) {
+	if pm.Status == domain.StatusScheduled {
+		return
+	}
+	read := false
+	for _, uid := range pm.ReadBy {
+		if uid != senderID {
+			read = true
+			break
+		}
+	}
+	if read {
+		pm.Status = domain.StatusRead
+	} else if pm.Status == "" || pm.Status == domain.StatusRead {
+		pm.Status = domain.StatusSent
+	}
+}
+
+func isValidMessageType(t domain.MessageType) bool {
+	switch t {
+	case domain.TypeText, domain.TypeVoice, domain.TypeImage, domain.TypeVideo,
+		domain.TypeDocument, domain.TypeGif, domain.TypeSticker:
+		return true
+	}
+	return false
+}
+
+func (s *MessageService) emitMessageDeleted(ctx context.Context, msg *domain.Message, userID string, forAll bool) {
+	if s.hub == nil {
+		return
+	}
+	participants, err := s.chats.Participants(ctx, msg.ChatID)
+	if err != nil {
+		return
+	}
+	payload := map[string]interface{}{
+		"chat_id":         msg.ChatID,
+		"message_id":      msg.ID,
+		"user_id":         userID,
+		"deleted_for_all": forAll,
+	}
+	if msg.DeletedAt != nil {
+		payload["deleted_at"] = msg.DeletedAt.UTC().Format(time.RFC3339)
+	}
+	if msg.DeletedForAllAt != nil {
+		payload["deleted_for_all_at"] = msg.DeletedForAllAt.UTC().Format(time.RFC3339)
+	}
+	s.hub.SendToUsers(participants, ws.Outbound{Type: "message.deleted", Payload: payload})
 }

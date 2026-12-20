@@ -24,9 +24,10 @@ type UpdateSettingsRequest struct {
 
 // UpdateProfileRequest is the editable profile payload.
 type UpdateProfileRequest struct {
-	DisplayName string `json:"display_name" validate:"omitempty,max=128"`
-	AvatarURL   string `json:"avatar_url" validate:"omitempty,url,max=512"`
-	Username    string `json:"username" validate:"omitempty,min=3,max=32"`
+	DisplayName string  `json:"display_name" validate:"omitempty,max=128"`
+	AvatarURL   string  `json:"avatar_url" validate:"omitempty,url,max=512"`
+	Username    string  `json:"username" validate:"omitempty,min=3,max=32"`
+	Bio         *string `json:"bio" validate:"omitempty,max=500"`
 }
 
 // BlockedUser представляет факт блокировки одного пользователя другим.

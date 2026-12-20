@@ -142,6 +142,7 @@ type MediaConfig struct {
 	UploadDir   string
 	MaxFileSize int64
 	BaseURL     string
+	TenorAPIKey string
 }
 
 type MetricsConfig struct {
@@ -168,6 +169,7 @@ type RTCConfig struct {
 	TURNPassword     string
 	RecordingEnabled bool
 	RecordingDir     string
+	CallStaleTTL     time.Duration
 }
 
 // LiveKitConfig holds LiveKit server configuration for audio/video calls.
@@ -239,6 +241,7 @@ func Load() (*Config, error) {
 			UploadDir:   getEnv("MEDIA_UPLOAD_DIR", "./uploads"),
 			MaxFileSize: getEnvInt64("MEDIA_MAX_FILE_SIZE", 25<<20), // 25MB
 			BaseURL:     getEnv("MEDIA_BASE_URL", "http://localhost:8080/media"),
+			TenorAPIKey: getEnv("TENOR_API_KEY", ""),
 		},
 		Metrics: MetricsConfig{
 			Enabled: getEnvBool("METRICS_ENABLED", true),
@@ -254,6 +257,7 @@ func Load() (*Config, error) {
 			TURNPassword:     getEnv("RTC_TURN_PASSWORD", ""),
 			RecordingEnabled: getEnvBool("RTC_RECORDING_ENABLED", false),
 			RecordingDir:     getEnv("RTC_RECORDING_DIR", "./recordings"),
+			CallStaleTTL:     getEnvDuration("RTC_CALL_STALE_TTL", 2*time.Minute),
 		},
 		LiveKit: LiveKitConfig{
 			Enabled:    getEnvBool("LIVEKIT_ENABLED", false),

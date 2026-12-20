@@ -28,8 +28,10 @@ const (
 type CallStatus string
 
 const (
-	CallStatusActive CallStatus = "active"
-	CallStatusEnded  CallStatus = "ended"
+	CallStatusActive   CallStatus = "active"
+	CallStatusEnded    CallStatus = "ended"
+	CallStatusDeclined CallStatus = "declined"
+	CallStatusMissed   CallStatus = "missed"
 )
 
 // Call is a record of a realtime call in a chat.
@@ -40,6 +42,8 @@ type Call struct {
 	Type         CallType   `gorm:"size:16" json:"type"`
 	Mode         CallMode   `gorm:"size:16;not null;default:'peer'" json:"mode"`
 	Status       CallStatus `gorm:"size:16" json:"status"`
+	EndedBy      string     `gorm:"size:64" json:"ended_by,omitempty"`
+	EndReason    string     `gorm:"size:32" json:"reason,omitempty"`
 	Recording    bool       `json:"recording,omitempty"`
 	StartedAt    time.Time  `json:"started_at"`
 	EndedAt      *time.Time `json:"ended_at,omitempty"`

@@ -56,13 +56,20 @@ ADMIN_USER_IDS=*
 | Метод | Путь | Описание |
 |--------|------|----------|
 | GET | `/admin/users` | Список пользователей (с `last_seen_ip`, `user_agent`) |
-| GET | `/admin/users/{id}` | Полная информация о пользователе |
+| POST | `/admin/users` | Создать пользователя (включая админа), `409` на дубликат |
+| GET | `/admin/users/search?q=` | Поиск пользователей |
+| GET | `/admin/users/{id}` | Полная информация о пользователе + агрегаты |
 | GET | `/admin/users/{id}/devices` | Устройства пользователя (модель, ОС, app, локаль, IP, UA) |
+| POST | `/admin/users/{id}/ban` | Заблокировать (`status=banned`) |
+| POST | `/admin/users/{id}/unban` | Разблокировать |
+| POST | `/admin/users/{id}/role` | Назначить роль (`admin` / `user`) |
+| DELETE | `/admin/users/{id}` | Удалить пользователя |
 | GET | `/admin/chats` | Все чаты системы |
 | GET | `/admin/chats/{id}/messages` | Сообщения конкретного чата |
 | GET | `/admin/messages/search?q=` | Глобальный поиск сообщений по тексту |
 | GET | `/admin/devices` | Все устройства (IP, модель, ОС, локаль) |
 | GET | `/admin/stats` | Агрегированная статистика (users/chats/messages/calls/devices) |
+| POST | `/admin/broadcast` | Рассылка уведомления всем онлайн-пользователям (`admin.broadcast` + push) |
 
 Пример (после того как свой ID добавлен в `ADMIN_USER_IDS`):
 
@@ -72,13 +79,21 @@ curl "http://localhost:8080/admin/messages/search?q=привет" -H "Authorizat
 curl http://localhost:8080/admin/stats -H "Authorization: Bearer <admin_token>"
 ```
 
-## Реалтайм (WebSocket)
+## Реалтайм (WebSocket / Socket.IO)
 
-Единственный транспорт событий — **raw WebSocket**:
+Сервер доставляет **одни и те же события** параллельно через два транспорта:
 
-- `WS /ws` (Bearer в заголовке или `?token=`) — удобно тестить прямо в Postman.
-- Socket.IO из проекта удалён (см. [SOCKETIO.md](SOCKETIO.md)).
+- **raw WebSocket** — `ws://<host>:8080/ws?token=<access_token>` (или заголовок
+  `Authorization: Bearer`) — удобно тестить прямо в Postman.
+- **Socket.IO v2 / Engine.IO v3** — `ws://<host>:8080/socket.io/?token=<access_token>&EIO=3&transport=websocket`
+  (отключается `SOCKETIO_ENABLED=false`). См. [SOCKETIO.md](SOCKETIO.md).
 
-События: `message.new`, `message.read`, `typing`, `presence`, `notification`,
-`call.signal`, `call.started`, `call.ended`. Подробнее: [WEBSOCKET.md](WEBSOCKET.md),
+События: `chat.created`, `chat.updated`, `chat.participant_added`,
+`chat.participant_removed`, `chat.left`, `chat.pinned`/`chat.unpinned`,
+`chat.archived`/`chat.unarchived`, `message.new`, `message.edited`,
+`message.deleted`, `message.deleted_for_all`, `message.read`, `message.reaction`,
+`message.pinned`/`message.unpinned`, `message.typing`, `call.started`,
+`call.joined`, `call.signal`, `call.participant_muted`, `call.ended`,
+`notification`, `presence`, `user.status`, `admin.broadcast`, `auth.code_sent`,
+`profile.updated`. Полные payload: [WEBSOCKET.md](WEBSOCKET.md),
 [docs/api/realtime.md](docs/api/realtime.md).

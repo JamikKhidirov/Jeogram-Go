@@ -15,7 +15,9 @@ import (
 	"github.com/jeogram/messenger/internal/modules/calls/domain"
 	callrepo "github.com/jeogram/messenger/internal/modules/calls/repository"
 	"github.com/jeogram/messenger/internal/modules/chat/repository"
+	"github.com/jeogram/messenger/internal/pkg/realtime"
 	"github.com/jeogram/messenger/internal/pkg/webhook"
+	"github.com/jeogram/messenger/internal/pkg/ws"
 	"github.com/rs/zerolog/log"
 )
 
@@ -27,15 +29,17 @@ const (
 )
 
 type Service struct {
-	apiKey     string
-	apiSecret  string
-	serverURL  string
-	publicURL  string
-	rtc        config.RTCConfig
-	repo       *callrepo.CallRepository
-	chats      *repository.ChatRepository
-	webhooks   *webhook.Dispatcher
-	httpClient *http.Client
+	apiKey      string
+	apiSecret   string
+	serverURL   string
+	publicURL   string
+	roomPrefix  string
+	rtc         config.RTCConfig
+	repo        *callrepo.CallRepository
+	chats       *repository.ChatRepository
+	webhooks    *webhook.Dispatcher
+	httpClient  *http.Client
+	broadcaster realtime.Broadcaster
 }
 
 func NewService(cfg config.LiveKitConfig, rtc config.RTCConfig, repo *callrepo.CallRepository, chats *repository.ChatRepository, webhooks *webhook.Dispatcher) (*Service, error) {
@@ -45,11 +49,19 @@ func NewService(cfg config.LiveKitConfig, rtc config.RTCConfig, repo *callrepo.C
 	} else if strings.HasPrefix(apiBase, "wss://") {
 		apiBase = "https://" + strings.TrimPrefix(apiBase, "wss://")
 	}
+	prefix := strings.TrimSpace(cfg.RoomPrefix)
+	if prefix == "" {
+		prefix = "jeogram_"
+	}
+	if !strings.HasSuffix(prefix, "_") {
+		prefix += "_"
+	}
 	s := &Service{
 		apiKey:     cfg.APIKey,
 		apiSecret:  cfg.APISecret,
 		serverURL:  apiBase,
 		publicURL:  cfg.PublicURL,
+		roomPrefix: prefix,
 		rtc:        rtc,
 		repo:       repo,
 		chats:      chats,
@@ -59,13 +71,24 @@ func NewService(cfg config.LiveKitConfig, rtc config.RTCConfig, repo *callrepo.C
 	return s, nil
 }
 
-// ClientURL returns the public LiveKit address clients must connect to
-// (wss://host — SDK сам дописывает /rtc?access_token=...).
+// SetBroadcaster attaches a realtime broadcaster for call events.
+func (s *Service) SetBroadcaster(b realtime.Broadcaster) { s.broadcaster = b }
+
+// ClientURL returns the public LiveKit address clients must connect to.
+// Always uses ws:// or wss:// as required by the LiveKit SDK.
 func (s *Service) ClientURL() string {
-	if s.publicURL != "" {
-		return s.publicURL
+	raw := s.publicURL
+	if raw == "" {
+		raw = s.serverURL
 	}
-	return s.serverURL
+	raw = strings.TrimRight(strings.TrimSpace(raw), "/")
+	switch {
+	case strings.HasPrefix(raw, "http://"):
+		return "ws://" + strings.TrimPrefix(raw, "http://")
+	case strings.HasPrefix(raw, "https://"):
+		return "wss://" + strings.TrimPrefix(raw, "https://")
+	}
+	return raw
 }
 
 // apiToken builds a short-lived JWT for the LiveKit management API.
@@ -115,7 +138,7 @@ func (s *Service) apiCall(ctx context.Context, service, method string, body map[
 }
 
 func (s *Service) CreateRoom(ctx context.Context, callID string, isGroup bool) (*Room, error) {
-	roomName := fmt.Sprintf("%s_%s", s.getRoomPrefix(), callID)
+	roomName := s.RoomName(callID)
 	body := map[string]interface{}{
 		"name":          roomName,
 		"empty_timeout": 60,
@@ -293,6 +316,42 @@ func (s *Service) getRoomPrefix() string {
 	return "jeogram"
 }
 
+// RoomName returns the canonical LiveKit room name for a call.
+func (s *Service) RoomName(callID string) string {
+	prefix := s.roomPrefix
+	if prefix == "" {
+		prefix = "jeogram_"
+	}
+	if !strings.HasSuffix(prefix, "_") {
+		prefix += "_"
+	}
+	return prefix + callID
+}
+
+// HasActiveParticipants reports whether the call's LiveKit room currently has
+// connected participants. Errors are treated as "not active".
+func (s *Service) HasActiveParticipants(ctx context.Context, callID string) bool {
+	if s == nil || s.serverURL == "" {
+		return false
+	}
+	participants, err := s.ListParticipants(ctx, s.RoomName(callID))
+	if err != nil {
+		return false
+	}
+	return len(participants) > 0
+}
+
+func (s *Service) broadcastCallEvent(ctx context.Context, chatID, eventType string, payload interface{}) {
+	if s.broadcaster == nil || chatID == "" {
+		return
+	}
+	participants, err := s.chats.Participants(ctx, chatID)
+	if err != nil || len(participants) == 0 {
+		return
+	}
+	s.broadcaster.SendToUsers(participants, ws.Outbound{Type: eventType, Payload: payload})
+}
+
 // ICEServers returns STUN/TURN servers for the WebRTC media path.
 func (s *Service) ICEServers() []map[string]interface{} {
 	servers := make([]map[string]interface{}, 0)
@@ -361,25 +420,68 @@ func (s *Service) CreateCallWithLiveKit(ctx context.Context, initiator, chatID s
 	if err != nil {
 		log.Error().Err(err).Str("call", c.ID).Msg("failed to create livekit room")
 	}
-	roomName := fmt.Sprintf("%s_%s", s.getRoomPrefix(), c.ID)
+	roomName := s.RoomName(c.ID)
 	if room != nil && room.Name != "" {
 		roomName = room.Name
 	}
+	s.broadcastCallEvent(ctx, c.ChatID, "call.started", map[string]interface{}{
+		"call":         c,
+		"call_id":      c.ID,
+		"chat_id":      c.ChatID,
+		"initiator":    c.Initiator,
+		"initiator_id": c.Initiator,
+		"room_name":    roomName,
+	})
 	return c, roomName, nil
 }
 
 func (s *Service) EndCallWithLiveKit(ctx context.Context, callID, userID string) error {
+	_, err := s.EndCallDetails(ctx, callID, userID)
+	return err
+}
+
+// EndCallDetails terminates or declines a LiveKit call. Any participant of
+// the call's chat may end it (non-initiator => reason "declined"), repeated
+// calls are idempotent. The LiveKit room is deleted on a best-effort basis.
+func (s *Service) EndCallDetails(ctx context.Context, callID, userID string) (*domain.Call, error) {
 	call, err := s.repo.Get(ctx, callID)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	if call.Initiator != userID {
-		return domain.ErrForbidden
+	ok, err := s.chats.IsParticipant(ctx, call.ChatID, userID)
+	if err != nil {
+		return nil, err
 	}
-	if err := s.DeleteRoom(ctx, fmt.Sprintf("%s_%s", s.getRoomPrefix(), callID)); err != nil {
-		log.Error().Err(err).Str("call", callID).Msg("failed to delete livekit room")
+	if !ok {
+		return nil, domain.ErrForbidden
 	}
-	return s.repo.End(ctx, callID)
+	if call.Status != domain.CallStatusActive {
+		return call, nil
+	}
+	reason := "ended"
+	if userID != call.Initiator {
+		reason = "declined"
+	}
+	if err := s.DeleteRoom(ctx, s.RoomName(callID)); err != nil {
+		log.Warn().Err(err).Str("call", callID).Msg("failed to delete livekit room")
+	}
+	if err := s.repo.Finish(ctx, callID, domain.CallStatusEnded, userID, reason); err != nil {
+		return nil, err
+	}
+	now := time.Now()
+	call.Status = domain.CallStatusEnded
+	call.EndedBy = userID
+	call.EndReason = reason
+	call.EndedAt = &now
+	s.broadcastCallEvent(ctx, call.ChatID, "call.ended", map[string]interface{}{
+		"call_id":  call.ID,
+		"chat_id":  call.ChatID,
+		"status":   string(call.Status),
+		"ended_by": call.EndedBy,
+		"ended_at": now.UTC().Format(time.RFC3339),
+		"reason":   reason,
+	})
+	return call, nil
 }
 
 func (s *Service) JoinRoom(ctx context.Context, callID, userID string) (string, string, error) {
@@ -394,7 +496,7 @@ func (s *Service) JoinRoom(ctx context.Context, callID, userID string) (string, 
 	if !ok {
 		return "", "", domain.ErrForbidden
 	}
-	roomName := fmt.Sprintf("%s_%s", s.getRoomPrefix(), callID)
+	roomName := s.RoomName(callID)
 	token := s.GenerateAccessToken(roomName, userID)
 	return token, roomName, nil
 }

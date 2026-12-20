@@ -16,10 +16,26 @@ type ContactService struct {
 	contacts *repository.ContactRepository
 	users    *authrepo.UserRepository
 	settings *userrepo.SettingsRepository
+	presence func(ctx context.Context, targetID, viewerID string) (bool, *string)
 }
 
 func NewContactService(contacts *repository.ContactRepository, users *authrepo.UserRepository, settings *userrepo.SettingsRepository) *ContactService {
 	return &ContactService{contacts: contacts, users: users, settings: settings}
+}
+
+// SetPresenceProvider attaches a presence lookup used to enrich public users.
+func (s *ContactService) SetPresenceProvider(fn func(ctx context.Context, targetID, viewerID string) (bool, *string)) {
+	s.presence = fn
+}
+
+func (s *ContactService) enrich(ctx context.Context, viewerID string, u *authdomain.User) authdomain.PublicUser {
+	p := *authdomain.ToPublic(u)
+	if s.presence != nil {
+		online, lastSeen := s.presence(ctx, u.ID, viewerID)
+		p.Online = online
+		p.LastSeenAt = lastSeen
+	}
+	return p
 }
 
 // Add отправляет запрос в контакты текущим пользователем -> contactID.
@@ -65,7 +81,7 @@ func (s *ContactService) List(ctx context.Context, owner string) ([]authdomain.P
 		if err != nil {
 			continue
 		}
-		out = append(out, *authdomain.ToPublic(u))
+		out = append(out, s.enrich(ctx, owner, u))
 	}
 	return out, nil
 }
@@ -82,7 +98,7 @@ func (s *ContactService) ListRequests(ctx context.Context, owner string) ([]auth
 		if err != nil {
 			continue
 		}
-		out = append(out, *authdomain.ToPublic(u))
+		out = append(out, s.enrich(ctx, owner, u))
 	}
 	return out, nil
 }

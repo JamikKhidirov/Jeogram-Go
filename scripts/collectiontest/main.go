@@ -91,6 +91,7 @@ var vars = map[string]string{
 	"livekit_token": "",
 	"media_id":      "",
 	"media_url":     "",
+	"invite_code":   "",
 }
 
 var varRe = regexp.MustCompile(`\{\{([a-zA-Z0-9_]+)\}\}`)
@@ -177,6 +178,7 @@ func main() {
 				fmt.Printf("        chat_id=%s user_id_2=%s parts=%d\n", vars["chat_id"], vars["user_id_2"], participantsCount(client, vars["chat_id"]))
 			}
 			okStatus := status < 400 || (strings.Contains(url, "/media/") && status == 404) ||
+				(strings.Contains(url, "/media/gif/search") && (status == 503 || status == 502)) ||
 				expectsFailure(method, url, status)
 			if okStatus {
 				ok++
@@ -249,7 +251,7 @@ func expectsFailure(method, url string, status int) bool {
 		// сообщение уже прочитано
 		"/read",
 		// multipart раннер не умеет
-		"/media/upload",
+		"/media/upload", "/avatar/upload",
 		// pre-key одноразовый
 		"/e2ee/prekeys",
 		// запись требует livekit-egress
@@ -334,6 +336,12 @@ func capture(method, url string, body []byte) {
 	if v, ok := data["room_name"].(string); ok {
 		set("room_name", v)
 	}
+	if v, ok := data["invite_code"].(string); ok {
+		set("invite_code", v)
+	}
+	if v, ok := data["code"].(string); ok && strings.Contains(url, "/invite") {
+		set("invite_code", v)
+	}
 	if call, ok := data["call"].(map[string]interface{}); ok {
 		if v, ok := call["id"].(string); ok {
 			set("call_id", v)
@@ -347,10 +355,13 @@ func capture(method, url string, body []byte) {
 	switch {
 	case method == "GET" && strings.Contains(url, "/user/search"):
 		var list []interface{}
-		if err := json.Unmarshal(envelope.Data, &list); err == nil && len(list) > 0 {
-			if m, ok := list[0].(map[string]interface{}); ok {
-				if v, ok := m["id"].(string); ok {
-					set("user_id_2", v)
+		if err := json.Unmarshal(envelope.Data, &list); err == nil {
+			for _, item := range list {
+				if m, ok := item.(map[string]interface{}); ok {
+					if v, ok := m["id"].(string); ok && v != "" && v != vars["user_id"] {
+						set("user_id_2", v)
+						break
+					}
 				}
 			}
 		}

@@ -3,45 +3,85 @@
 </p>
 # Развёртывание (Docker)
 
-Полный стек описан в `docker-compose.yml`. На Windows проще всего один клик:
+На Windows проще всего **один клик** (Docker Desktop запускается сам, если выключен):
 
 ```powershell
-start.cmd            # сборка образа + запуск + проверка /health + Swagger
-stop.cmd             # остановить (данные сохраняются)
+start.cmd            # лёгкий стек: app + PostgreSQL + Redis + LiveKit (~4 ГБ RAM)
+start.cmd -Mode full # полный стек docker-compose.yml (Kafka/Prometheus/Grafana/pgAdmin — профиль infra)
+start.cmd -NoBrowser # не открывать Swagger в браузере
+start.cmd -Recreate  # пересоздать контейнеры
+stop.cmd             # остановить стек (данные сохраняются)
 ```
+
+`start.cmd` собирает образ `jeogram-api:latest`, поднимает контейнеры `jeogram-app`,
+`jeogram-postgres`, `jeogram-redis`, `jeogram-livekit`, ждёт `/health` и печатает
+`BASE_URL`, Swagger и WebSocket-ссылки. По умолчанию используется облегчённый стек
+`docker-compose.lite.yml` (4 контейнера, PostgreSQL, а не SQLite).
 
 Вручную:
 
 ```bash
+# лёгкий стек
+docker compose -f docker-compose.lite.yml up -d --build
+# полный стек (docker-compose.yml)
 docker compose up -d --build
 ```
 
 После старта:
 
-- API: http://localhost:8080
-- Swagger UI: http://localhost:8080/swagger/index.html
-- PostgreSQL: localhost:5432 (jeogram/jeogram)
-- Redis: localhost:6379
-- Kafka: localhost:9092 (опционально, см. ниже)
+- API: `http://<IP-компьютера>:8080` (по умолчанию `PUBLIC_BASE_URL=http://192.168.31.15:8080`)
+- Swagger UI: `<PUBLIC_BASE_URL>/swagger/index.html`
+- PostgreSQL: `localhost:5432` (jeogram/jeogram)
+- Redis: `localhost:6379`
+- LiveKit: `ws://<IP-компьютера>:7880`
+- Kafka / Prometheus / Grafana / pgAdmin — только в полном стеке / профиле `infra`.
+
+## Один постоянный адрес для мобильного клиента
+
+Сервер слушает `0.0.0.0`, Docker публикует порт на IP хоста — телефон в той же
+Wi-Fi-сети подключается по IP компьютера, а не по `localhost` и не по IP контейнера.
+Чтобы адрес не менялся, задайте `PUBLIC_BASE_URL` в `.env` (LAN-IP с DHCP reservation
+на роутере, LAN-DNS-имя или публичный домен/туннель):
+
+```dotenv
+HTTP_HOST=0.0.0.0
+LAN_IP=192.168.31.15
+PUBLIC_BASE_URL=http://192.168.31.15:8080
+# или
+# PUBLIC_BASE_URL=https://api.example.com
+```
+
+`PUBLIC_BASE_URL` автоматически:
+
+- переопределяет `MEDIA_BASE_URL` на `<PUBLIC_BASE_URL>/media` (ссылки на аватарки,
+  GIF/стикеры и вложения открываются с телефона);
+- задаёт host/scheme Swagger;
+- печатает при старте готовые `BASE_URL`, Swagger, WebSocket (`ws://`/`wss://`) и
+  Socket.IO адреса.
+
+Подробно (постоянный IP, DNS роутера, Cloudflare Tunnel, HTTPS, Android/iOS) —
+[NETWORKING.md](../../NETWORKING.md). Для Android в release-сборке `http://` требует
+`usesCleartextTraffic` или network security config; для публичного доступа используйте
+HTTPS-домен.
 
 ## Минимальный запуск (только API + БД)
-
-Для локальной проверки эндпоинтов достаточно `app` и `postgres`:
 
 ```bash
 docker compose up -d --build app postgres
 ```
 
-В `docker-compose.yml` Kafka и Redis **отключены** по умолчанию
-(`REDIS_ENABLED=false`, `KAFKA_ENABLED=false`): приложение корректно работает без
-них (in-memory rate-limit fallback, реалтайм в процессе). Чтобы включить полный
-стек, задайте `REDIS_ENABLED=true`, `KAFKA_ENABLED=true` и верните `depends_on`
-для `app` на `redis`/`kafka`.
+В полном `docker-compose.yml` Kafka и Redis вынесены в профиль `infra`/отключены по
+умолчанию: приложение корректно работает без них (in-memory rate-limit fallback,
+реалтайм в процессе). Лёгкий стек `docker-compose.lite.yml` уже включает Redis и LiveKit.
 
 ## Переменные окружения (основные)
 
 | Переменная | Назначение |
 | --- | --- |
+| `PUBLIC_BASE_URL` | Единственный публичный адрес сервиса (LAN IP / DNS / домен) |
+| `HTTP_HOST` / `HTTP_PORT` / `APP_PORT` | Адрес и порт прослушивания (в Docker `0.0.0.0`, публикация `APP_PORT:8080`) |
+| `LAN_IP` | IP компьютера в LAN (подставляется в медиа/LiveKit, если там `localhost`) |
+| `MEDIA_BASE_URL` / `MEDIA_DIR` | Базовый URL и каталог медиа |
 | `POSTGRES_*` | подключение к БД |
 | `JWT_ACCESS_SECRET` / `JWT_REFRESH_SECRET` | секреты JWT (обязательно смените в проде) |
 | `REDIS_ENABLED` / `REDIS_*` | кэш/ограничения |
@@ -49,8 +89,13 @@ docker compose up -d --build app postgres
 | `SMTP_*` | отправка email (коды подтверждения) |
 | `AUTH_REQUIRE_EMAIL_VERIFIED` | требовать подтверждение email для входа |
 | `ADMIN_USER_IDS` | список admin UUID (`*` = все) |
-| `RTC_*` | STUN/TURN для звонков |
+| `SOCKETIO_ENABLED` | включить Socket.IO транспорт (по умолчанию `true`) |
+| `LIVEKIT_ENABLED` / `LIVEKIT_API_KEY` / `LIVEKIT_API_SECRET` / `LIVEKIT_PUBLIC_URL` / `LIVEKIT_ROOM_PREFIX` | LiveKit SFU и публичный `client_url` (`ws://`/`wss://`) |
+| `RTC_*` | STUN/TURN и запись WebRTC-звонков |
+| `RTC_CALL_STALE_TTL` | через сколько завершать зависший звонок (`2m` по умолчанию) |
 | `MESSAGE_EDIT_WINDOW` / `MESSAGE_DELETE_FOR_ALL_WINDOW` | окна редактирования/удаления |
+| `TENOR_API_KEY` | ключ поиска GIF (`GET /media/gif/search`; без ключа — `503 gif_search_unavailable`) |
+| `WEBHOOK_URLS` / `WEBHOOK_TIMEOUT` | исходящие webhook-события |
 
 ## Миграции
 
@@ -62,7 +107,9 @@ AutoMigrate для создания недостающих таблиц. На SQ
 ## Здоровье
 
 - `GET /health` → `{"status":"ok"}`
-- `GET /ready` → проверка БД.
+- `GET /ready` → проверяет БД (`503` если недоступна)
+- `GET /metrics` → Prometheus-метрики
+- `GET /swagger/index.html` / `GET /swagger/doc.json` → Swagger UI и спецификация
 
 ## HTTPS через Traefik (авто-SSL, Let's Encrypt)
 
@@ -75,6 +122,7 @@ AutoMigrate для создания недостающих таблиц. На SQ
    ```dotenv
    DOMAIN=jeogram.example.com
    ACME_EMAIL=admin@example.com
+   PUBLIC_BASE_URL=https://jeogram.example.com
    # ACME_CA_SERVER=https://acme-staging-v02.api.letsencrypt.org/directory  # для тестов (не банит лимиты)
    ```
 
@@ -101,4 +149,3 @@ AutoMigrate для создания недостающих таблиц. На SQ
 
 > Домен должен указывать (A/AAAA-запись) на публичный IP хоста, иначе Let's Encrypt
 > не выпустит сертификат (HTTP-челлендж через порт 80).
-

@@ -11,6 +11,8 @@ const (
 	TypeImage    MessageType = "image"
 	TypeVideo    MessageType = "video"
 	TypeDocument MessageType = "document"
+	TypeGif      MessageType = "gif"
+	TypeSticker  MessageType = "sticker"
 )
 
 // Message status values.
@@ -19,6 +21,8 @@ const (
 	StatusSent = "sent"
 	// StatusScheduled is a message waiting for its scheduled_at time.
 	StatusScheduled = "scheduled"
+	// StatusRead means at least one other chat participant has read it.
+	StatusRead = "read"
 )
 
 // Message is a single chat message.
@@ -65,7 +69,7 @@ func (PinnedMessage) TableName() string { return "pinned_messages" }
 // SendMessageRequest is the payload for sending a message.
 type SendMessageRequest struct {
 	ChatID      string `json:"chat_id" validate:"required"`
-	Type        string `json:"type" validate:"required,oneof=text voice image video document"`
+	Type        string `json:"type" validate:"required,oneof=text voice image video document gif sticker"`
 	Text        string `json:"text"`
 	MediaURL    string `json:"media_url"`
 	ReplyTo     string `json:"reply_to,omitempty"`
@@ -102,7 +106,7 @@ type PublicMessage struct {
 	MediaURL        string            `json:"media_url,omitempty"`
 	ReplyToID       *string           `json:"reply_to_id,omitempty"`
 	ReplyPreview    *string           `json:"reply_preview,omitempty"`
-	Reactions       []ReactionSummary `json:"reactions,omitempty"`
+	Reactions       []ReactionSummary `json:"reactions"`
 	Pinned          bool              `json:"pinned,omitempty"`
 	CreatedAt       string            `json:"created_at"`
 	EditedAt        *string           `json:"edited_at,omitempty"`
@@ -110,7 +114,7 @@ type PublicMessage struct {
 	DeletedForAllAt *string           `json:"deleted_for_all_at,omitempty"`
 	ScheduledAt     *string           `json:"scheduled_at,omitempty"`
 	Status          string            `json:"status,omitempty"`
-	ReadBy          []string          `json:"read_by,omitempty"`
+	ReadBy          []string          `json:"read_by"`
 }
 
 // ReactionSummary — агрегированные реакции по эмодзи.

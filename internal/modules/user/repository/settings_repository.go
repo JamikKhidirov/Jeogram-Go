@@ -32,15 +32,20 @@ func (r *SettingsRepository) Get(ctx context.Context, userID string) (*domain.Us
 }
 
 func (r *SettingsRepository) Upsert(ctx context.Context, s *domain.UserSettings) error {
-	var existing domain.UserSettings
-	err := r.db.WithContext(ctx).Where("user_id = ?", s.UserID).First(&existing).Error
-	if err == gorm.ErrRecordNotFound {
-		return r.db.WithContext(ctx).Create(s).Error
-	}
-	if err != nil {
-		return err
-	}
-	return r.db.WithContext(ctx).Save(s).Error
+	// Explicit upsert writes every value, including zero-value booleans.
+	// GORM Create/Save omit zero values for fields tagged with a DB default,
+	// which would silently reset `online_visible=false` back to true.
+	s.UpdatedAt = time.Now()
+	return r.db.WithContext(ctx).Exec(`
+		INSERT INTO user_settings (user_id, theme, language, notifications_enabled, online_visible, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?)
+		ON CONFLICT (user_id) DO UPDATE SET
+			theme = EXCLUDED.theme,
+			language = EXCLUDED.language,
+			notifications_enabled = EXCLUDED.notifications_enabled,
+			online_visible = EXCLUDED.online_visible,
+			updated_at = EXCLUDED.updated_at`,
+		s.UserID, s.Theme, s.Language, s.NotificationsEnabled, s.OnlineVisible, s.UpdatedAt).Error
 }
 
 // --- Блокировки ---

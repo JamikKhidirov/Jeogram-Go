@@ -55,6 +55,12 @@ curl -X POST localhost:8080/messages      -H "Authorization: Bearer $TOKEN" -d '
 
 Без Docker: `DB_DRIVER=sqlite go run .` — локальная SQLite для разработки.
 
+Windows, один клик: `start.cmd` (лёгкий стек `docker-compose.lite.yml`: app + PostgreSQL +
+Redis + LiveKit; `start.cmd -Mode full` — полный стек, `stop.cmd` — остановка).
+Один постоянный адрес для мобильного клиента задаётся `PUBLIC_BASE_URL` в `.env`
+(например, `http://192.168.31.15:8080` или `https://api.example.com`) — см.
+[NETWORKING.md](NETWORKING.md).
+
 </details>
 
 ## 📡 Realtime
@@ -63,9 +69,22 @@ curl -X POST localhost:8080/messages      -H "Authorization: Bearer $TOKEN" -d '
   <img src="docs/assets/realtime.svg" width="100%" alt="Доставка событий в реальном времени"/>
 </p>
 
-- Единственный транспорт — **raw WebSocket**: `ws://localhost:8080/ws?token=<access_token>`
-  (токен можно передать и заголовком `Authorization: Bearer`).
-- Одно событие → все устройства участника: `message.new`, `message.edited`,
+- Два равнозначных транспорта для одних и тех же событий: **raw WebSocket**
+  `ws://<host>:8080/ws?token=<access_token>` и **Socket.IO v2**
+  `ws://<host>:8080/socket.io/?token=<access_token>&EIO=3&transport=websocket`.
+- Одно событие → все устройства участника: `chat.created`, `chat.updated`,
+  `chat.participant_added`, `chat.participant_removed`, `chat.left`,
+  `chat.pinned`/`chat.unpinned`, `chat.archived`/`chat.unarchived`, `message.new`,
+  `message.edited`, `message.deleted`, `message.deleted_for_all`, `message.read`,
+  `message.reaction`, `message.pinned`/`message.unpinned`, `message.typing`,
+  `call.started`, `call.joined`, `call.signal`, `call.participant_muted`,
+  `call.ended`, `notification`, `presence`, `user.status`, `admin.broadcast`,
+  `auth.code_sent`, `profile.updated`.
+- HTTP-обработчики не зависят от Kafka: если брокер выключен, доставка всё равно
+  работает через `realtime.Broadcaster` → `ws.Hub`.
+- Полное описание событий и payload — [WEBSOCKET.md](WEBSOCKET.md);
+  Socket.IO — [SOCKETIO.md](SOCKETIO.md).
+
 <p align="center"><img src="docs/assets/divider.svg" width="100%" alt=""/></p>
 
 ## ✨ Возможности
@@ -81,25 +100,30 @@ curl -X POST localhost:8080/messages      -H "Authorization: Bearer $TOKEN" -d '
 - смена пароля / email / телефона
 
 **👤 Пользователи**
-- профиль, аватар, настройки, поиск
+- профиль, публичный профиль `GET /users/{user_id}` (без email/телефона)
+- аватар: загрузка multipart, обновление, удаление; `bio`
+- настройки, включая `online_visible`; поиск, блокировки, GDPR-экспорт
 - контакты, заявки, синхронизация телефонной книги
-- блокировки, экспорт данных (GDPR)
-- статусы `online` / `dnd` / `invisible`
+- присутствие: `online`, `last_seen_at`, статусы `online`/`dnd`/`invisible`
 
 </td><td width="50%" valign="top">
 
 **💬 Чаты и сообщения**
-- приватные (идемпотентно) и групповые чаты
-- роли `owner` / `admin` / `member`
-- текст, голосовые, изображения, видео, документы
-- ответы, пересылка, реакции, закрепы, поиск, печать
+- приватные (идемпотентно) и групповые чаты; архив `?archived=true|false`
+- роли `owner` / `admin` / `member`, описание группы, инвайт-код и вступление,
+  список участников с профилями, передача владельца (в т.ч. при выходе owner)
+- аватар чата (загрузка/удаление), персональные pin/archive/mute
+- текст, голосовые, изображения, видео, документы, **GIF и стикеры**
+- ответы, пересылка, реакции (WS `message.reaction`), закрепы, поиск, печать
+- read receipts (`read_by`, `status: read`, `POST /chats/{id}/read` идемпотентно)
 - отложенная отправка, редактирование и удаление «для всех»
 - E2EE: prekey-бандлы и шифротекст на сервере
 
 **📞 Звонки и уведомления**
-- LiveKit: аудио/видео, группы до 50, запись
-- WebRTC-сигналинг `WS /calls/ws`, STUN/TURN
-- push APNs/FCM + in-app лента, webhook-события
+- LiveKit: аудио/видео, группы до 50, запись, `client_url` нормализуется до `ws://`/`wss://`
+- WebRTC-сигналинг `WS /calls/ws`, STUN/TURN, завершение/отклонение любым участником
+- cleanup зависших звонков (`RTC_CALL_STALE_TTL`), `GET /calls/active` только активные
+- push APNs/FCM + in-app лента, webhook-события, необязательный поиск GIF (Tenor)
 
 </td></tr>
 </table>
@@ -145,12 +169,7 @@ internal/
 <p align="center">
   <img src="docs/assets/stack.svg" width="100%" alt="Технологический стек"/>
 </p>
-  `message.typing`, `message.read`, `notification`, `call.signal`, `user.status`,
-  `admin.broadcast`.
-- HTTP-обработчики не зависят от Kafka: если брокер выключен, доставка всё равно
-  работает через `realtime.Broadcaster` → `ws.Hub`.
 
-Полное описание — [WEBSOCKET.md](WEBSOCKET.md).
 <p align="center"><img src="docs/assets/divider.svg" width="100%" alt=""/></p>
 
 ## 📚 Документация
@@ -163,6 +182,8 @@ internal/
 | 📬 Postman-коллекция | [postman/Jeogram API.postman_collection.json](postman/Jeogram%20API.postman_collection.json) |
 | 📃 Полный каталог эндпоинтов | [ENDPOINTS.md](ENDPOINTS.md) |
 | 📡 WebSocket | [WEBSOCKET.md](WEBSOCKET.md) |
+| 🔌 Socket.IO | [SOCKETIO.md](SOCKETIO.md) |
+| 🌐 Один адрес для мобильного клиента | [NETWORKING.md](NETWORKING.md) |
 | 🛡 Админка | [ADMIN.md](ADMIN.md) |
 | 🚢 Деплой и эксплуатация | [DEPLOYMENT.md](DEPLOYMENT.md) |
 | 📊 Схема API | [docs/api/deployment.md](docs/api/deployment.md) |

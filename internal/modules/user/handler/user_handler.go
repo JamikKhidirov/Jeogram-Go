@@ -2,10 +2,13 @@ package handler
 
 import (
 	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
 	"strings"
 
 	"github.com/go-chi/chi/v5"
+	authrepo "github.com/jeogram/messenger/internal/modules/auth/repository"
 	contactservice "github.com/jeogram/messenger/internal/modules/contact/service"
 	"github.com/jeogram/messenger/internal/modules/user/domain"
 	"github.com/jeogram/messenger/internal/modules/user/service"
@@ -41,6 +44,9 @@ func (h *UserHandler) RegisterRoutes(r chi.Router) {
 	r.With(middleware.JWTAuth(h.jwt)).Get("/user/me", h.GetMe)
 	r.With(middleware.JWTAuth(h.jwt)).Put("/user/profile", h.UpdateProfile)
 	r.With(middleware.JWTAuth(h.jwt)).Post("/user/avatar", h.UpdateAvatar)
+	r.With(middleware.JWTAuth(h.jwt)).Post("/user/avatar/upload", h.UploadAvatar)
+	r.With(middleware.JWTAuth(h.jwt)).Delete("/user/avatar", h.DeleteAvatar)
+	r.With(middleware.JWTAuth(h.jwt)).Get("/users/{user_id}", h.GetUser)
 	r.With(middleware.JWTAuth(h.jwt)).Get("/user/settings", h.GetSettings)
 	r.With(middleware.JWTAuth(h.jwt)).Put("/user/settings", h.UpdateSettings)
 	r.With(middleware.JWTAuth(h.jwt)).Get("/user/search", h.Search)
@@ -67,10 +73,42 @@ func (h *UserHandler) GetProfile(w http.ResponseWriter, r *http.Request) {
 	userID := middleware.UserID(r)
 	u, err := h.svc.GetProfile(r.Context(), userID)
 	if err != nil {
-		response.WriteError(w, http.StatusNotFound, "not_found", err.Error())
+		if errors.Is(err, authrepo.ErrUserNotFound) {
+			response.WriteError(w, http.StatusNotFound, "not_found", "user not found")
+			return
+		}
+		response.WriteError(w, http.StatusInternalServerError, "internal_error", err.Error())
 		return
 	}
 	response.WriteOK(w, u)
+}
+
+// GetUser возвращает публичный профиль пользователя по UUID.
+//
+//	@Summary	Публичный профиль пользователя
+//	@Tags		user
+//	@Produce	json
+//	@Security	BearerAuth
+//	@Param		user_id	path	string	true	"UUID пользователя"
+//	@Success	200		{object}	response.APIResponse
+//	@Failure	404		{object}	response.APIResponse
+//	@Router		/users/{user_id} [get]
+func (h *UserHandler) GetUser(w http.ResponseWriter, r *http.Request) {
+	target := chi.URLParam(r, "user_id")
+	profile, err := h.svc.GetPublicProfile(r.Context(), target)
+	if err != nil {
+		if errors.Is(err, authrepo.ErrUserNotFound) {
+			response.WriteError(w, http.StatusNotFound, "not_found", "user not found")
+			return
+		}
+		response.WriteError(w, http.StatusInternalServerError, "internal_error", err.Error())
+		return
+	}
+	if profile.Status == "deleted" || profile.Status == "banned" {
+		response.WriteError(w, http.StatusNotFound, "not_found", "user not found")
+		return
+	}
+	response.WriteOK(w, profile)
 }
 
 // UpdateProfile обновляет профиль текущего пользователя.
@@ -95,30 +133,14 @@ func (h *UserHandler) UpdateProfile(w http.ResponseWriter, r *http.Request) {
 	}
 	u, err := h.svc.UpdateProfile(r.Context(), userID, req)
 	if err != nil {
+		if errors.Is(err, authrepo.ErrUserNotFound) {
+			response.WriteError(w, http.StatusNotFound, "not_found", "user not found")
+			return
+		}
 		response.WriteError(w, http.StatusBadRequest, "bad_request", err.Error())
 		return
 	}
-	// Клиенты пользователя (другие устройства) получают profile.updated.
-	if h.hub != nil {
-		fields := make([]string, 0, 3)
-		if req.DisplayName != "" {
-			fields = append(fields, "display_name")
-		}
-		if req.AvatarURL != "" {
-			fields = append(fields, "avatar_url")
-		}
-		if req.Username != "" {
-			fields = append(fields, "username")
-		}
-		h.hub.SendToUsers([]string{userID}, ws.Outbound{
-			Type: "profile.updated",
-			Payload: map[string]interface{}{
-				"user_id": userID,
-				"fields":  fields,
-				"user":    u,
-			},
-		})
-	}
+	// profile.updated рассылается сервисом заинтересованным пользователям.
 	response.WriteOK(w, u)
 }
 
@@ -145,7 +167,86 @@ func (h *UserHandler) GetMe(w http.ResponseWriter, r *http.Request) {
 //	@Success	200		{object}	response.APIResponse
 //	@Router		/user/avatar [post]
 func (h *UserHandler) UpdateAvatar(w http.ResponseWriter, r *http.Request) {
+	if strings.HasPrefix(strings.ToLower(r.Header.Get("Content-Type")), "multipart/") {
+		h.UploadAvatar(w, r)
+		return
+	}
 	h.UpdateProfile(w, r)
+}
+
+// UploadAvatar загружает аватар (multipart/form-data, поле file или avatar).
+//
+//	@Summary	Загрузить аватар
+//	@Tags		user
+//	@Accept		multipart/form-data
+//	@Produce	json
+//	@Security	BearerAuth
+//	@Param		file	formData	file	true	"файл аватара"
+//	@Success	200		{object}	response.APIResponse
+//	@Router		/user/avatar/upload [post]
+func (h *UserHandler) UploadAvatar(w http.ResponseWriter, r *http.Request) {
+	userID := middleware.UserID(r)
+	if err := r.ParseMultipartForm(32 << 20); err != nil {
+		response.WriteError(w, http.StatusBadRequest, "bad_request", "invalid multipart form")
+		return
+	}
+	file, header, err := r.FormFile("file")
+	if err != nil {
+		file, header, err = r.FormFile("avatar")
+	}
+	if err != nil || file == nil {
+		response.WriteError(w, http.StatusBadRequest, "bad_request", "file is required")
+		return
+	}
+	defer file.Close()
+	data, err := io.ReadAll(file)
+	if err != nil {
+		response.WriteError(w, http.StatusBadRequest, "bad_request", "failed to read file")
+		return
+	}
+	contentType := ""
+	if header != nil {
+		contentType = header.Header.Get("Content-Type")
+	}
+	if contentType == "" || contentType == "application/octet-stream" {
+		contentType = http.DetectContentType(data)
+	}
+	filename := "avatar"
+	if header != nil && header.Filename != "" {
+		filename = header.Filename
+	}
+	u, err := h.svc.UploadAvatar(r.Context(), userID, contentType, filename, data)
+	if err != nil {
+		if errors.Is(err, authrepo.ErrUserNotFound) {
+			response.WriteError(w, http.StatusNotFound, "not_found", "user not found")
+			return
+		}
+		response.WriteError(w, http.StatusBadRequest, "bad_request", err.Error())
+		return
+	}
+	response.WriteOK(w, u)
+}
+
+// DeleteAvatar удаляет аватар текущего пользователя.
+//
+//	@Summary	Удалить аватар
+//	@Tags		user
+//	@Produce	json
+//	@Security	BearerAuth
+//	@Success	200	{object}	response.APIResponse
+//	@Router		/user/avatar [delete]
+func (h *UserHandler) DeleteAvatar(w http.ResponseWriter, r *http.Request) {
+	userID := middleware.UserID(r)
+	u, err := h.svc.DeleteAvatar(r.Context(), userID)
+	if err != nil {
+		if errors.Is(err, authrepo.ErrUserNotFound) {
+			response.WriteError(w, http.StatusNotFound, "not_found", "user not found")
+			return
+		}
+		response.WriteError(w, http.StatusInternalServerError, "internal_error", err.Error())
+		return
+	}
+	response.WriteOK(w, u)
 }
 
 // GetSettings возвращает настройки пользователя.
@@ -288,20 +389,43 @@ func (h *UserHandler) ListBlocks(w http.ResponseWriter, r *http.Request) {
 // @Router /user/presence [get]
 func (h *UserHandler) Presence(w http.ResponseWriter, r *http.Request) {
 	idsParam := r.URL.Query().Get("ids")
-	online := map[string]bool{}
+	ids := make([]string, 0)
 	if idsParam == "" {
-		for _, id := range h.hub.OnlineUserIDs() {
-			online[id] = true
+		if h.hub != nil {
+			ids = h.hub.OnlineUserIDs()
 		}
 	} else {
 		for _, id := range strings.Split(idsParam, ",") {
 			id = strings.TrimSpace(id)
 			if id != "" {
-				online[id] = h.hub.IsOnline(id)
+				ids = append(ids, id)
 			}
 		}
 	}
-	response.WriteOK(w, map[string]interface{}{"online": online})
+	online := map[string]bool{}
+	lastSeen := map[string]*string{}
+	lastSeenAlias := map[string]*string{}
+	presence := h.svc.PresenceMap(r.Context(), ids)
+	if presence == nil {
+		for _, id := range ids {
+			online[id] = h.hub != nil && h.hub.IsOnline(id)
+			lastSeen[id] = nil
+			lastSeenAlias[id] = nil
+		}
+	} else {
+		for _, id := range ids {
+			info := presence[id]
+			online[id] = info.Online
+			lastSeen[id] = info.LastSeenAt
+			lastSeenAlias[id] = info.LastSeenAt
+		}
+	}
+	if idsParam == "" {
+		// Для пустого ids сохраняем прежний смысл: только онлайн-пользователи.
+		response.WriteOK(w, map[string]interface{}{"online": online, "last_seen": lastSeen, "last_seen_at": lastSeenAlias})
+		return
+	}
+	response.WriteOK(w, map[string]interface{}{"online": online, "last_seen": lastSeen, "last_seen_at": lastSeenAlias})
 }
 
 // DeleteAccount удаляет аккаунт текущего пользователя и все связанные данные.
@@ -424,6 +548,18 @@ func (h *UserHandler) SetStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.hub.SetStatus(userID, req.Status)
+	// Сообщаем контактам и собеседникам об изменении статуса/присутствия.
+	online, lastSeen := h.svc.PresenceFor(r.Context(), userID, "")
+	audience := h.svc.ProfileAudience(r.Context(), userID)
+	h.hub.SendToUsers(audience, ws.Outbound{
+		Type: "user.status",
+		Payload: map[string]interface{}{
+			"user_id":      userID,
+			"status":       req.Status,
+			"online":       online,
+			"last_seen_at": lastSeen,
+		},
+	})
 	response.WriteOK(w, map[string]string{"status": req.Status})
 }
 

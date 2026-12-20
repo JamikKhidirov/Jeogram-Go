@@ -51,7 +51,7 @@ func main() {
 
 	// второй пользователь
 	_, body2 := req("POST", "/auth/register", "", map[string]interface{}{
-		"email": fmt.Sprintf("p%d@example.com", time.Now().UnixNano()%100000),
+		"email":    fmt.Sprintf("p%d@example.com", time.Now().UnixNano()%100000),
 		"username": fmt.Sprintf("p%d", time.Now().UnixNano()%100000), "password": "Passw0rd!23"})
 	var peer struct {
 		Data struct {

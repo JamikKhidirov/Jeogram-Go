@@ -2,10 +2,12 @@ package handler
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strconv"
 
 	"github.com/go-chi/chi/v5"
+	chatrepo "github.com/jeogram/messenger/internal/modules/chat/repository"
 	"github.com/jeogram/messenger/internal/modules/message/domain"
 	msgrepo "github.com/jeogram/messenger/internal/modules/message/repository"
 	"github.com/jeogram/messenger/internal/modules/message/service"
@@ -238,11 +240,12 @@ func (h *MessageHandler) MarkRead(w http.ResponseWriter, r *http.Request) {
 		response.WriteError(w, http.StatusUnprocessableEntity, "validation_error", firstErr(errs))
 		return
 	}
-	if err := h.svc.MarkRead(r.Context(), chatID, userID, req.MessageIDs); err != nil {
+	updated, err := h.svc.MarkReadCount(r.Context(), chatID, userID, req.MessageIDs)
+	if err != nil {
 		writeMsgError(w, err)
 		return
 	}
-	response.WriteOK(w, map[string]string{"status": "read"})
+	response.WriteOK(w, map[string]interface{}{"updated": updated, "status": "read"})
 }
 
 // Unread возвращает число непрочитанных сообщений в чате.
@@ -279,7 +282,7 @@ func (h *MessageHandler) MarkReadOne(w http.ResponseWriter, r *http.Request) {
 		writeMsgError(w, err)
 		return
 	}
-	response.WriteOK(w, map[string]string{"status": "read"})
+	response.WriteOK(w, map[string]interface{}{"updated": 1, "status": "read"})
 }
 
 // ListPinned возвращает закреплённые сообщения чата.
@@ -589,12 +592,16 @@ func (h *MessageHandler) DeleteForAll(w http.ResponseWriter, r *http.Request) {
 }
 
 func writeMsgError(w http.ResponseWriter, err error) {
-	if err == service.ErrForbidden {
+	if errors.Is(err, service.ErrForbidden) {
 		response.WriteError(w, http.StatusForbidden, "forbidden", err.Error())
 		return
 	}
-	if err == msgrepo.ErrMessageNotFound {
+	if errors.Is(err, msgrepo.ErrMessageNotFound) {
 		response.WriteError(w, http.StatusNotFound, "not_found", "message not found")
+		return
+	}
+	if errors.Is(err, chatrepo.ErrChatNotFound) {
+		response.WriteError(w, http.StatusNotFound, "not_found", "chat not found")
 		return
 	}
 	response.WriteError(w, http.StatusBadRequest, "bad_request", err.Error())

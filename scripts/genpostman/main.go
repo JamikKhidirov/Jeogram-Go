@@ -13,11 +13,11 @@ type Header struct {
 }
 
 type URL struct {
-	Raw  string            `json:"raw"`
-	Host []string          `json:"host"`
-	Port string            `json:"port,omitempty"`
-	Path []string          `json:"path"`
-	Query []queryParam     `json:"query,omitempty"`
+	Raw   string       `json:"raw"`
+	Host  []string     `json:"host"`
+	Port  string       `json:"port,omitempty"`
+	Path  []string     `json:"path"`
+	Query []queryParam `json:"query,omitempty"`
 }
 
 type queryParam struct {
@@ -26,9 +26,9 @@ type queryParam struct {
 }
 
 type Body struct {
-	Mode       string `json:"mode"`
-	Raw        string `json:"raw"`
-	Options    map[string]map[string]string `json:"options,omitempty"`
+	Mode    string                       `json:"mode"`
+	Raw     string                       `json:"raw"`
+	Options map[string]map[string]string `json:"options,omitempty"`
 }
 
 type Request struct {
@@ -40,10 +40,10 @@ type Request struct {
 }
 
 type Item struct {
-	Name        string   `json:"name"`
-	Event       []event  `json:"event,omitempty"`
-	Request     Request  `json:"request"`
-	Description string   `json:"description,omitempty"`
+	Name        string  `json:"name"`
+	Event       []event `json:"event,omitempty"`
+	Request     Request `json:"request"`
+	Description string  `json:"description,omitempty"`
 }
 
 type Folder struct {

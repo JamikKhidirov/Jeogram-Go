@@ -2,12 +2,15 @@ package handler
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/gorilla/websocket"
 	"github.com/jeogram/messenger/internal/modules/calls/domain"
+	callrepo "github.com/jeogram/messenger/internal/modules/calls/repository"
 	"github.com/jeogram/messenger/internal/modules/calls/service"
 	chatrepo "github.com/jeogram/messenger/internal/modules/chat/repository"
 	"github.com/jeogram/messenger/internal/pkg/auth"
@@ -78,21 +81,14 @@ func (h *CallsHandler) Start(w http.ResponseWriter, r *http.Request) {
 	}
 	call, err := h.svc.Start(r.Context(), userID, req.ChatID, domain.CallType(req.Type), domain.CallMode(req.Mode))
 	if err != nil {
-		if err == service.ErrForbidden {
+		if errors.Is(err, service.ErrForbidden) {
 			response.WriteError(w, http.StatusForbidden, "forbidden", err.Error())
 			return
 		}
 		response.WriteError(w, http.StatusBadRequest, "bad_request", err.Error())
 		return
 	}
-	// Notify chat participants that a call is starting.
-	participants, err := h.chats.Participants(r.Context(), req.ChatID)
-	if err == nil {
-		h.hub.SendToUsers(participants, ws.Outbound{
-			Type:    "call.started",
-			Payload: call,
-		})
-	}
+	// call.started рассылается сервисом всем участникам чата.
 	response.WriteCreated(w, call)
 }
 
@@ -107,27 +103,31 @@ func (h *CallsHandler) Start(w http.ResponseWriter, r *http.Request) {
 func (h *CallsHandler) End(w http.ResponseWriter, r *http.Request) {
 	userID := middleware.UserID(r)
 	id := chi.URLParam(r, "id")
-	if err := h.svc.End(r.Context(), id, userID); err != nil {
-		if err == service.ErrForbidden {
+	call, err := h.svc.EndDetails(r.Context(), id, userID)
+	if err != nil {
+		switch {
+		case errors.Is(err, service.ErrForbidden):
 			response.WriteError(w, http.StatusForbidden, "forbidden", err.Error())
-			return
+		case errors.Is(err, callrepo.ErrCallNotFound):
+			response.WriteError(w, http.StatusNotFound, "not_found", "call not found")
+		default:
+			response.WriteError(w, http.StatusInternalServerError, "internal_error", err.Error())
 		}
-		response.WriteError(w, http.StatusNotFound, "not_found", "call not found")
 		return
 	}
-	// Уведомляем участников чата о завершении звонка.
-	if call, err := h.svc.Get(r.Context(), id); err == nil && call != nil {
-		if participants, perr := h.chats.Participants(r.Context(), call.ChatID); perr == nil {
-			h.hub.SendToUsers(participants, ws.Outbound{
-				Type: "call.ended",
-				Payload: map[string]interface{}{
-					"call_id": id,
-					"chat_id": call.ChatID,
-				},
-			})
-		}
+	// call.ended рассылается сервисом всем участникам чата.
+	payload := map[string]interface{}{
+		"id":       call.ID,
+		"call_id":  call.ID,
+		"chat_id":  call.ChatID,
+		"status":   string(call.Status),
+		"ended_by": call.EndedBy,
+		"reason":   call.EndReason,
 	}
-	response.WriteOK(w, map[string]string{"status": "ended"})
+	if call.EndedAt != nil {
+		payload["ended_at"] = call.EndedAt.UTC().Format(time.RFC3339)
+	}
+	response.WriteOK(w, payload)
 }
 
 // Signaling ретранслирует WebRTC-сигналинг между участниками чата (WebSocket).
@@ -202,10 +202,20 @@ var upgrader = websocket.Upgrader{
 //	@Router		/calls/{id} [get]
 //	@Security	BearerAuth
 func (h *CallsHandler) Get(w http.ResponseWriter, r *http.Request) {
+	userID := middleware.UserID(r)
 	id := chi.URLParam(r, "id")
 	call, err := h.svc.Get(r.Context(), id)
 	if err != nil {
-		response.WriteError(w, http.StatusNotFound, "not_found", "call not found")
+		if errors.Is(err, callrepo.ErrCallNotFound) {
+			response.WriteError(w, http.StatusNotFound, "not_found", "call not found")
+			return
+		}
+		response.WriteError(w, http.StatusInternalServerError, "internal_error", err.Error())
+		return
+	}
+	ok, err := h.chats.IsParticipant(r.Context(), call.ChatID, userID)
+	if err != nil || !ok {
+		response.WriteError(w, http.StatusForbidden, "forbidden", "forbidden")
 		return
 	}
 	response.WriteOK(w, call)
@@ -280,7 +290,7 @@ func (h *CallsHandler) SetRecording(w http.ResponseWriter, r *http.Request) {
 	}
 	call, err := h.svc.SetRecording(r.Context(), id, userID, req.URL)
 	if err != nil {
-		if err == service.ErrForbidden {
+		if errors.Is(err, service.ErrForbidden) {
 			response.WriteError(w, http.StatusForbidden, "forbidden", err.Error())
 			return
 		}
@@ -313,7 +323,7 @@ func (h *CallsHandler) Mute(w http.ResponseWriter, r *http.Request) {
 		kind = "audio"
 	}
 	if err := h.svc.SetMute(r.Context(), id, userID, kind, req.Muted); err != nil {
-		if err == service.ErrForbidden {
+		if errors.Is(err, service.ErrForbidden) {
 			response.WriteError(w, http.StatusForbidden, "forbidden", err.Error())
 			return
 		}
@@ -351,7 +361,7 @@ func (h *CallsHandler) Record(w http.ResponseWriter, r *http.Request) {
 	}
 	call, err := h.svc.SetRecordingState(r.Context(), id, userID, req.Action == "start")
 	if err != nil {
-		if err == service.ErrForbidden {
+		if errors.Is(err, service.ErrForbidden) {
 			response.WriteError(w, http.StatusForbidden, "forbidden", err.Error())
 			return
 		}
@@ -373,7 +383,7 @@ func (h *CallsHandler) Join(w http.ResponseWriter, r *http.Request) {
 	userID := middleware.UserID(r)
 	id := chi.URLParam(r, "id")
 	if err := h.svc.Join(r.Context(), id, userID); err != nil {
-		if err == service.ErrForbidden {
+		if errors.Is(err, service.ErrForbidden) {
 			response.WriteError(w, http.StatusForbidden, "forbidden", err.Error())
 			return
 		}
@@ -399,7 +409,8 @@ func (h *CallsHandler) Join(w http.ResponseWriter, r *http.Request) {
 // @Success 200 {object} response.APIResponse
 // @Router /calls/active [get]
 func (h *CallsHandler) Active(w http.ResponseWriter, r *http.Request) {
-	calls, err := h.svc.ListActive(r.Context())
+	userID := middleware.UserID(r)
+	calls, err := h.svc.ListActiveForUser(r.Context(), userID)
 	if err != nil {
 		response.WriteError(w, http.StatusInternalServerError, "internal_error", err.Error())
 		return
