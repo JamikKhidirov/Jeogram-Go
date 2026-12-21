@@ -7,7 +7,7 @@
 
 ```powershell
 start.cmd            # лёгкий стек: app + PostgreSQL + Redis + LiveKit (~4 ГБ RAM)
-start.cmd -Mode full # полный стек docker-compose.yml (Kafka/Prometheus/Grafana/pgAdmin — профиль infra)
+start.cmd -Mode full # полный стек deploy/docker-compose.yml (Kafka/Prometheus/Grafana/pgAdmin — профиль infra)
 start.cmd -NoBrowser # не открывать Swagger в браузере
 start.cmd -Recreate  # пересоздать контейнеры
 stop.cmd             # остановить стек (данные сохраняются)
@@ -16,15 +16,15 @@ stop.cmd             # остановить стек (данные сохран�
 `start.cmd` собирает образ `jeogram-api:latest`, поднимает контейнеры `jeogram-app`,
 `jeogram-postgres`, `jeogram-redis`, `jeogram-livekit`, ждёт `/health` и печатает
 `BASE_URL`, Swagger и WebSocket-ссылки. По умолчанию используется облегчённый стек
-`docker-compose.lite.yml` (4 контейнера, PostgreSQL, а не SQLite).
+`deploy/docker-compose.lite.yml` (4 контейнера, PostgreSQL, а не SQLite).
 
 Вручную:
 
 ```bash
 # лёгкий стек
-docker compose -f docker-compose.lite.yml up -d --build
-# полный стек (docker-compose.yml)
-docker compose up -d --build
+docker compose --env-file .env -f deploy/docker-compose.lite.yml up -d --build
+# полный стек (deploy/docker-compose.yml)
+docker compose --env-file .env -f deploy/docker-compose.yml up -d --build
 ```
 
 После старта:
@@ -67,12 +67,12 @@ HTTPS-домен.
 ## Минимальный запуск (только API + БД)
 
 ```bash
-docker compose up -d --build app postgres
+docker compose --env-file .env -f deploy/docker-compose.yml up -d --build app postgres
 ```
 
-В полном `docker-compose.yml` Kafka и Redis вынесены в профиль `infra`/отключены по
+В полном `deploy/docker-compose.yml` Kafka и Redis вынесены в профиль `infra`/отключены по
 умолчанию: приложение корректно работает без них (in-memory rate-limit fallback,
-реалтайм в процессе). Лёгкий стек `docker-compose.lite.yml` уже включает Redis и LiveKit.
+реалтайм в процессе). Лёгкий стек `deploy/docker-compose.lite.yml` уже включает Redis и LiveKit.
 
 ## Переменные окружения (основные)
 
@@ -129,18 +129,18 @@ AutoMigrate для создания недостающих таблиц. На SQ
 2. Запустите стек с профилем `ssl`:
 
    ```bash
-   docker compose --profile ssl up -d --build
+   docker compose --env-file .env -f deploy/docker-compose.yml --profile ssl up -d --build
    ```
 
    - Трафик на `80/443` принимает Traefik, `443` — HTTPS с авто-сертификатом.
-   - `:8081` — дашборд Traefik (в `traefik.yml` включен `api.insecure`, для
+   - `:8081` — дашборд Traefik (в `deploy/traefik.yml` включен `api.insecure`, для
      продакшена отключите и защитите).
    - Сертификаты хранятся в Volume `letsencrypt-data` (`/letsencrypt/acme.json`).
 
 3. Если `DOMAIN` **пустой** — просто не используйте профиль `ssl`:
 
    ```bash
-   docker compose up -d --build app postgres
+   docker compose --env-file .env -f deploy/docker-compose.yml up -d --build app postgres
    ```
 
    Приложение будет доступно по HTTP по IP/порту `8080` (для локальной разработки

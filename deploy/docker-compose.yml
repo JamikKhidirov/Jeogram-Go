@@ -1,5 +1,7 @@
 # Сервисы инфраструктуры и само приложение Jeogram (мессенджер на Go).
-# Запуск: docker compose up --build
+# Запуск (из корня репозитория):
+#   docker compose --env-file .env -f deploy/docker-compose.yml up --build
+name: jeogramgo
 services:
   postgres:
     image: postgres:16-alpine
@@ -114,8 +116,8 @@ services:
 
   app:
     build:
-      context: .
-      dockerfile: Dockerfile
+      context: ..
+      dockerfile: deploy/Dockerfile
     image: jeogram-api:latest
     container_name: jeogram-app
     depends_on:

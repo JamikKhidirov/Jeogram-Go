@@ -2,7 +2,7 @@
 #
 # Usage (from the project root):
 #   start.cmd                     -> lite stack (recommended)
-#   start.cmd -Mode full          -> docker-compose.yml (core services)
+#   start.cmd -Mode full          -> deploy/docker-compose.yml (core services)
 #   start.cmd -Mode full -Infra   -> + kafka, prometheus, grafana, pgadmin (~6 GB)
 #   start.cmd -NoBrowser          -> do not open Swagger in the browser
 #   start.cmd -Recreate           -> force recreate containers
@@ -71,8 +71,8 @@ Write-Host "Docker готов." -ForegroundColor Green
 
 # 2. Compose files.
 $composeFiles = @()
-if ($Mode -eq "lite") { $composeFiles = @("-f", "docker-compose.lite.yml") }
-$compose = @("compose") + $composeFiles
+if ($Mode -eq "lite") { $composeFiles = @("-f", "deploy/docker-compose.lite.yml") }
+$compose = @("compose", "--env-file", ".env") + $composeFiles
 if ($Infra -and $Mode -eq "full") { $compose += @("--profile", "infra") }
 
 # 3. .env.
@@ -114,7 +114,7 @@ if ($Mode -eq "lite") {
         }
     } catch {}
 } else {
-    Write-Host "Стек: full (postgres, redis, livekit, app) из docker-compose.yml." -ForegroundColor Gray
+    Write-Host "Стек: full (postgres, redis, livekit, app) из deploy/docker-compose.yml." -ForegroundColor Gray
     Write-Host "Kafka/Prometheus/Grafana/pgAdmin: start.cmd -Mode full -Infra" -ForegroundColor Gray
 }
 

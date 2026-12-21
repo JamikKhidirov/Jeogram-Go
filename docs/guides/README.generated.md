@@ -38,7 +38,7 @@ cp .env.example .env
 # задайте JWT_ACCESS_SECRET / JWT_REFRESH_SECRET  (openssl rand -base64 48)
 
 # 2. Запуск: API + PostgreSQL
-docker compose up -d --build app postgres
+docker compose --env-file .env -f deploy/docker-compose.yml up -d --build app postgres
 
 # 3. Проверка
 curl http://localhost:8080/health                         # {"status":"ok"}
@@ -55,7 +55,7 @@ curl -X POST localhost:8080/messages      -H "Authorization: Bearer $TOKEN" -d '
 
 Без Docker: `DB_DRIVER=sqlite go run .` — локальная SQLite для разработки.
 
-Windows, один клик: `start.cmd` (лёгкий стек `docker-compose.lite.yml`: app + PostgreSQL +
+Windows, один клик: `start.cmd` (лёгкий стек `deploy/docker-compose.lite.yml`: app + PostgreSQL +
 Redis + LiveKit; `start.cmd -Mode full` — полный стек, `stop.cmd` — остановка).
 Один постоянный адрес для мобильного клиента задаётся `PUBLIC_BASE_URL` в `.env`
 (например, `http://192.168.31.15:8080` или `https://api.example.com`) — см.

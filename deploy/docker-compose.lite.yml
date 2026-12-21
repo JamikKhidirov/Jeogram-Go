@@ -4,8 +4,9 @@
 # Realtime-доставка работает напрямую через WebSocket /ws и Socket.IO /socket.io
 # (KAFKA_ENABLED=false).
 #
-# Запуск:
-#   docker compose -f docker-compose.lite.yml up --build -d
+# Запуск (из корня репозитория):
+#   docker compose --env-file .env -f deploy/docker-compose.lite.yml up --build -d
+name: jeogramgo
 services:
   postgres:
     image: postgres:16-alpine
@@ -51,8 +52,8 @@ services:
 
   app:
     build:
-      context: .
-      dockerfile: Dockerfile
+      context: ..
+      dockerfile: deploy/Dockerfile
     image: jeogram-api:latest
     container_name: jeogram-app
     depends_on:

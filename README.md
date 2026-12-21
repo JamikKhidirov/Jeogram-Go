@@ -74,6 +74,29 @@ Cmd (entry)
 │   ├── server            → роутер, миграции, монтаж модулей
 ```
 
+## 📁 Структура репозитория
+
+```
+Jeogram-Go/
+├── main.go / go.mod / go.sum     # точка входа и Go-модуль
+├── internal/                     # код приложения (config, pkg, modules, server)
+├── deploy/                       # Docker и инфраструктура
+│   ├── Dockerfile
+│   ├── docker-compose.yml        # полный стек (+ профили infra / ssl / tunnel)
+│   ├── docker-compose.lite.yml   # лёгкий стек (PostgreSQL + Redis + LiveKit + app)
+│   ├── prometheus.yml
+│   ├── traefik.yml
+│   └── k8s/                      # Kubernetes-манифесты
+├── scripts/                      # запуск, проверки, генераторы (start-docker.ps1, wsprobe, ...)
+├── docs/                         # документация: api/, guides/, swagger, assets
+├── postman/                      # Postman-коллекция и окружение
+├── start.cmd / stop.cmd          # запуск и остановка Docker-стека в один клик
+├── Makefile                      # команды разработки (build/test/swagger/postman/docker)
+└── .env.example                  # шаблон конфигурации (скопировать в .env)
+```
+
+> Конфигурация и секреты (`.env`) лежат в корне; `bin/`, `uploads/` и `*.db` — локальные runtime-файлы и в git не попадают.
+
 ## 🌟 Возможности
 
 <p align="center">
@@ -141,11 +164,11 @@ Cmd (entry)
 
 ```powershell
 start.cmd -Mode full -Infra   # + Kafka, Prometheus, Grafana, pgAdmin (~6 ГБ)
-start.cmd -Mode full          # docker-compose.yml без infra-профиля
+start.cmd -Mode full          # deploy/docker-compose.yml без infra-профиля
 start.cmd -NoBrowser          # не открывать браузер
 start.cmd -Recreate           # пересоздать контейнеры
 stop.cmd                      # остановить стек (данные сохраняются)
-stop.cmd / docker compose down -v   # остановить и удалить данные
+stop.cmd / docker compose --env-file .env -f deploy/docker-compose.yml down -v   # остановить и удалить данные
 ```
 
 То же самое вручную: `powershell -ExecutionPolicy Bypass -File scripts\start-docker.ps1`.
@@ -154,20 +177,20 @@ stop.cmd / docker compose down -v   # остановить и удалить д�
 
 ```bash
 cp .env.example .env          # обязательно заполните JWT_ACCESS_SECRET / JWT_REFRESH_SECRET
-docker compose up --build -d
+docker compose --env-file .env -f deploy/docker-compose.yml up --build -d
 ```
 
 По умолчанию поднимаются только необходимые сервисы: **PostgreSQL, Redis, LiveKit и app**.
 Kafka, Prometheus, Grafana и pgAdmin вынесены в профиль `infra`:
 
 ```bash
-docker compose --profile infra up --build -d
+docker compose --env-file .env -f deploy/docker-compose.yml --profile infra up --build -d
 ```
 
 ### Docker (облегчённый стек, 4 контейнера)
 
 ```bash
-docker compose -f docker-compose.lite.yml up --build -d
+docker compose --env-file .env -f deploy/docker-compose.lite.yml up --build -d
 ```
 
 ### Доступ по Wi-Fi / локальной сети (телефон, другой ПК)
@@ -204,7 +227,7 @@ PUBLIC_BASE_URL=http://192.168.1.50:8080
 Затем перезапустите стек:
 
 ```bash
-docker compose up -d --build
+docker compose --env-file .env -f deploy/docker-compose.yml up -d --build
 ```
 
 Адреса с других устройств в той же Wi-Fi-сети (подставьте свой IP):
@@ -253,9 +276,9 @@ powershell -ExecutionPolicy Bypass -File scripts/ws-check.ps1 -BaseUrl http://19
 
 ```bash
 # A: поднять только инфраструктуру в Docker
-docker compose up -d postgres redis
+docker compose --env-file .env -f deploy/docker-compose.yml up -d postgres redis
 # + Kafka (профиль infra)
-docker compose --profile infra up -d zookeeper kafka
+docker compose --env-file .env -f deploy/docker-compose.yml --profile infra up -d zookeeper kafka
 cp .env.example .env
 go run .
 

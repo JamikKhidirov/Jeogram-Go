@@ -136,7 +136,7 @@ SMTP_SSL=false
 перезапустить процесс — нужно пересоздать контейнер `app`:
 
 ```powershell
-docker compose -f docker-compose.lite.yml up -d --force-recreate app
+docker compose --env-file .env -f deploy/docker-compose.lite.yml up -d --force-recreate app
 ```
 
 Или целиком одной кнопкой:
@@ -201,8 +201,8 @@ curl.exe -X POST http://localhost:8080/auth/verify-email `
 | `AUTH_OTP_LENGTH` | `6` | Длина кода |
 | `AUTH_CODE_TTL` | `10m` | Срок жизни кода |
 
-Все эти переменные уже проброшены в `app` в обоих `docker-compose.yml` и
-`docker-compose.lite.yml` — достаточно заполнить `.env` и пересоздать `app`.
+Все эти переменные уже проброшены в `app` в обоих `deploy/docker-compose.yml` и
+`deploy/docker-compose.lite.yml` — достаточно заполнить `.env` и пересоздать `app`.
 
 ---
 

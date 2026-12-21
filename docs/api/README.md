@@ -37,7 +37,7 @@ PUBLIC_BASE_URL=http://192.168.31.15:8080   # Wi-Fi/LAN; IP хоста, а не 
 ```
 
 Запуск в один клик на Windows: `start.cmd` (облегчённый стек
-`docker-compose.lite.yml`: app + PostgreSQL + Redis + LiveKit), остановка —
+`deploy/docker-compose.lite.yml`: app + PostgreSQL + Redis + LiveKit), остановка —
 `stop.cmd`, полный стек — `start.cmd -Mode full`. Сервер слушает `0.0.0.0`,
 поэтому телефон в той же сети открывает сервер по IP компьютера.
 

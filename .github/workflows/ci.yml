@@ -140,7 +140,7 @@ jobs:
         uses: docker/build-push-action@v6
         with:
           context: .
-          file: ./Dockerfile
+          file: ./deploy/Dockerfile
           push: true
           tags: |
             ${{ env.IMAGE_NAME }}:latest
@@ -165,6 +165,6 @@ jobs:
           key: ${{ secrets.VPS_SSH_KEY }}
           script: |
             cd Jeogram-Go
-            docker compose pull
-            docker compose up -d --remove-orphans
+            docker compose --env-file .env -f deploy/docker-compose.yml pull
+            docker compose --env-file .env -f deploy/docker-compose.yml up -d --remove-orphans
             docker image prune -f

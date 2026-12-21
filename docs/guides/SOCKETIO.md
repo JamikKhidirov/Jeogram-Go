@@ -115,7 +115,7 @@ socket.on("call.started", (call) => console.log("звонок", call));
 SOCKETIO_ENABLED=false
 ```
 
-или в `docker-compose.yml`:
+или в `deploy/docker-compose.yml`:
 
 ```yaml
 environment:

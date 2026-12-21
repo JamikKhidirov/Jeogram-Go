@@ -31,14 +31,14 @@ realtime-test:
 	go run ./scripts/wsprobe
 
 docker-up:
-	docker compose up --build -d
+	docker compose --env-file .env -f deploy/docker-compose.yml up --build -d
 
 # Облегчённый стек (postgres + redis + livekit + app) — для машин с 4-8 ГБ RAM.
 docker-up-lite:
-	docker compose -f docker-compose.lite.yml up --build -d
+	docker compose --env-file .env -f deploy/docker-compose.lite.yml up --build -d
 
 docker-down:
-	docker compose down
+	docker compose --env-file .env -f deploy/docker-compose.yml down
 
 lint:
 	go vet ./...

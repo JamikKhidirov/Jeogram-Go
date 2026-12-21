@@ -19,12 +19,11 @@ recordings/
 # Local tooling / infra files not needed at build time
 postman/
 scripts/
-e2e_test.ps1
 run_tests.bat
-docker-compose*.yml
-prometheus.yml
-traefik.yml
-k8s/
+deploy/docker-compose*.yml
+deploy/prometheus.yml
+deploy/traefik.yml
+deploy/k8s/
 
 # Docs/markdown (swagger sources live in docs/*.go, keep those)
 *.md

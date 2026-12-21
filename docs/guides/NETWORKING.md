@@ -84,7 +84,7 @@ PUBLIC_BASE_URL=http://192.168.31.15:8080
 Вручную:
 
 ```powershell
-docker compose -f docker-compose.lite.yml up -d --build
+docker compose --env-file .env -f deploy/docker-compose.lite.yml up -d --build
 # или
 go run .
 ```
@@ -92,7 +92,7 @@ go run .
 ### Шаг 5. Проверить
 
 ```powershell
-docker compose ps
+docker compose --env-file .env -f deploy/docker-compose.lite.yml ps
 curl http://192.168.31.15:8080/health
 ```
 
@@ -164,7 +164,7 @@ LAN_IP=192.168.31.15
 5. Запуск:
 
 ```powershell
-docker compose --profile tunnel up -d --build
+docker compose --env-file .env -f deploy/docker-compose.yml --profile tunnel up -d --build
 ```
 
 6. Мобильный клиент: `https://api.example.com`.
@@ -204,7 +204,7 @@ ACME_EMAIL=you@example.com
 4. Запуск:
 
 ```powershell
-docker compose --profile ssl up -d --build
+docker compose --env-file .env -f deploy/docker-compose.yml --profile ssl up -d --build
 ```
 
 Traefik сам получит сертификат Let's Encrypt и будет проксировать HTTPS на

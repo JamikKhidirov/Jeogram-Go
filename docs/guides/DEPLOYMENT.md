@@ -6,16 +6,16 @@
 ## 1. База данных: PostgreSQL в Docker (по умолчанию)
 
 По умолчанию поднимается **PostgreSQL в Docker** (сервис `postgres` в
-`docker-compose.yml`). Данные хранятся в именованном volume `postgres-data`,
+`deploy/docker-compose.yml`). Данные хранятся в именованном volume `postgres-data`,
 поэтому при пересоздании контейнера история сообщений **не теряется**.
 
 > ⚠️ **SQLite (`sqlite lite`) — это НЕ основной вариант.** Он нужен только для
 > локальной разработки без Docker (`DB_DRIVER=sqlite`, файл `jeogram.db`). В
-> продакшене и в `docker-compose.yml` используется именно **Postgres**. Не
-> путайте: `docker-compose.lite.yml` тоже поднимает **Postgres** (просто без
+> продакшене и в `deploy/docker-compose.yml` используется именно **Postgres**. Не
+> путайте: `deploy/docker-compose.lite.yml` тоже поднимает **Postgres** (просто без
 > Kafka/Prometheus/Grafana), а не SQLite.
 
-Переменные (уже заданы в `docker-compose.yml`, меняйте пароли в `.env`):
+Переменные (уже заданы в `deploy/docker-compose.yml`, меняйте пароли в `.env`):
 
 ```
 DB_DRIVER=postgres
@@ -53,16 +53,16 @@ sudo usermod -aG docker $USER   # выйти и зайти заново
 
 # 2. Клонируем проект и настраиваем env
 git clone https://github.com/JamikKhidirov/Jeogram-Go.git
-cd Jeogram-Go/messenger
+cd Jeogram-Go
 cp .env.example .env
 # отредактируйте .env: задайте JWT_ACCESS_SECRET/JWT_REFRESH_SECRET (openssl rand -base64 48)
 # и смените POSTGRES_PASSWORD / пароли pgAdmin на свои
 
 # 3. Поднимаем весь стек
-docker compose up --build -d
+docker compose --env-file .env -f deploy/docker-compose.yml up --build -d
 
 # 4. Проверяем
-docker compose ps
+docker compose --env-file .env -f deploy/docker-compose.yml ps
 curl http://localhost:8080/health    # {"status":"ok"}
 ```
 
@@ -122,7 +122,7 @@ docker exec -i jeogram-postgres psql -U jeogram -d jeogram < dump.sql
 Автоматическая сборка, тесты и сборка образа описаны в
 [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml) (GitHub Actions):
 `lint` (go vet) → `test` (`go test ./...`) → `build` (`go build ./...`) →
-`docker-build` (сборка образа по Dockerfile). См. раздел ниже и сам файл.
+`docker-build` (сборка образа по `deploy/Dockerfile`). См. раздел ниже и сам файл.
 
 Локально те же шаги:
 ```bash
@@ -130,7 +130,7 @@ make lint        # go vet ./...
 make test        # go test ./... -race -count=1
 make build       # go build -o bin/server .
 make swagger     # перегенерация docs/ (swag init)
-make docker-up   # docker compose up --build -d
+make docker-up   # docker compose --env-file .env -f deploy/docker-compose.yml up --build -d
 ```
 
 ---

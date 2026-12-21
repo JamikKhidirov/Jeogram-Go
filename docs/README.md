@@ -46,7 +46,7 @@
   <img src="assets/flow.svg" width="100%" alt="Быстрый старт"/>
 </p>
 
-1. **Запустите стек** — см. [api/deployment.md](api/deployment.md) (Windows: `start.cmd`; вручную: `docker compose -f docker-compose.lite.yml up -d --build`). Задайте `PUBLIC_BASE_URL` для мобильного клиента.
+1. **Запустите стек** — см. [api/deployment.md](api/deployment.md) (Windows: `start.cmd`; вручную: `docker compose --env-file .env -f deploy/docker-compose.lite.yml up -d --build`). Задайте `PUBLIC_BASE_URL` для мобильного клиента.
 2. **Авторизуйтесь** — [api/auth.md](api/auth.md): `POST /auth/register` → `POST /auth/login`.
 3. **Создайте чат** — [api/chats.md](api/chats.md): `POST /chats/private`.
 4. **Отправьте сообщение** — [api/messages.md](api/messages.md): `POST /messages`.

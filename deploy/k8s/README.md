@@ -14,7 +14,7 @@
 - `06-app-deployment.yaml` — Deployment (2 реплики) + PVC для загрузок.
 - `07-app-service.yaml` — ClusterIP Service (http/ws).
 - `08-ingress.yaml` — Ingress для `jeogram.local` (с настройками WebSocket).
-- `kustomization.yaml` — для `kubectl apply -k k8s/`.
+- `kustomization.yaml` — для `kubectl apply -k deploy/k8s/`.
 
 ## Откуда брать значения для секретов
 - `postgres-password`, `jwt-access-secret`, `jwt-refresh-secret` — придумывайте/генерируйте
@@ -35,7 +35,7 @@ kubectl -n jeogram create secret generic jeogram-secrets \
   --from-literal=apns-key=<P8>
 
 # 2) Применить всё
-kubectl apply -k k8s/
+kubectl apply -k deploy/k8s/
 
 # 3) Проверить
 kubectl -n jeogram get pods
@@ -45,7 +45,7 @@ kubectl -n jeogram port-forward svc/jeogram-app 8080:80
 
 ## Сборка образа
 ```bash
-docker build -t jeogram/messenger:latest .
+docker build -f deploy/Dockerfile -t jeogram/messenger:latest .
 # при использовании своего реестра:
 docker tag jeogram/messenger:latest <registry>/jeogram/messenger:latest
 docker push <registry>/jeogram/messenger:latest
