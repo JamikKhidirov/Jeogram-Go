@@ -32,6 +32,10 @@ type Config struct {
 	SMTP     SMTPConfig
 	Auth     AuthConfig
 	Webhooks WebhookConfig
+	// LinkPreview controls OpenGraph link previews fetched for text messages.
+	LinkPreview LinkPreviewConfig
+	// Bot controls bot token behaviour.
+	Bot BotConfig
 	// LANIP — IPv4-адрес этого компьютера в Wi-Fi/LAN. Если задан, публичные
 	// адреса (медиа, LiveKit) с localhost автоматически переписываются на него,
 	// чтобы телефон/другой ПК в той же сети мог их открыть.
@@ -83,6 +87,19 @@ type AdminConfig struct {
 	UserIDs []string
 }
 
+// LinkPreviewConfig controls fetching and caching of OpenGraph link previews.
+type LinkPreviewConfig struct {
+	Enabled      bool
+	Timeout      time.Duration
+	AllowPrivate bool
+	MaxBytes     int64
+}
+
+// BotConfig controls bot access tokens.
+type BotConfig struct {
+	TokenTTL time.Duration
+}
+
 type AppConfig struct {
 	Name    string
 	Env     string
@@ -108,11 +125,43 @@ type PostgresConfig struct {
 	Password string
 	DBName   string
 	SSLMode  string
+	// Replicas is an optional list of read-replica addresses ("host" or
+	// "host:port"). When non-empty, SELECTs are routed to replicas via
+	// gorm dbresolver while all writes go to the primary.
+	Replicas []string
 }
 
 func (p PostgresConfig) DSN() string {
+	return p.dsnFor(p.Host, p.Port)
+}
+
+func (p PostgresConfig) dsnFor(host string, port int) string {
 	return fmt.Sprintf("host=%s port=%d user=%s password=%s dbname=%s sslmode=%s",
-		p.Host, p.Port, p.User, p.Password, p.DBName, p.SSLMode)
+		host, port, p.User, p.Password, p.DBName, p.SSLMode)
+}
+
+// ReplicaDSNs builds connection strings for configured read replicas.
+func (p PostgresConfig) ReplicaDSNs() []string {
+	out := make([]string, 0, len(p.Replicas))
+	for _, raw := range p.Replicas {
+		raw = strings.TrimSpace(raw)
+		if raw == "" {
+			continue
+		}
+		if strings.HasPrefix(raw, "postgres://") || strings.HasPrefix(raw, "postgresql://") {
+			out = append(out, raw)
+			continue
+		}
+		host, port := raw, p.Port
+		if h, portStr, err := net.SplitHostPort(raw); err == nil {
+			host = h
+			if n, perr := strconv.Atoi(portStr); perr == nil && n > 0 {
+				port = n
+			}
+		}
+		out = append(out, p.dsnFor(host, port))
+	}
+	return out
 }
 
 type RedisConfig struct {
@@ -146,6 +195,21 @@ type MediaConfig struct {
 	MaxFileSize int64
 	BaseURL     string
 	TenorAPIKey string
+	// S3/MinIO object storage (optional). When S3Enabled=false files are
+	// stored on local disk under UploadDir.
+	S3Enabled   bool
+	S3Endpoint  string
+	S3AccessKey string
+	S3SecretKey string
+	S3Bucket    string
+	S3UseSSL    bool
+	S3Region    string
+	// Image processing: re-encode images to strip EXIF metadata, downscale
+	// oversized images and generate thumbnails.
+	StripEXIF       bool
+	ImageMaxDim     int
+	ThumbnailMaxDim int
+	ImageQuality    int
 }
 
 type MetricsConfig struct {
@@ -214,6 +278,7 @@ func Load() (*Config, error) {
 			Password: getEnv("POSTGRES_PASSWORD", "jeogram"),
 			DBName:   getEnv("POSTGRES_DB", "jeogram"),
 			SSLMode:  getEnv("POSTGRES_SSLMODE", "disable"),
+			Replicas: getEnvSlice("POSTGRES_REPLICAS", getEnvSlice("POSTGRES_REPLICA_HOSTS", nil)),
 		},
 		DB: DBConfig{
 			Driver:     getEnv("DB_DRIVER", "postgres"),
@@ -241,10 +306,21 @@ func Load() (*Config, error) {
 			Issuer:        getEnv("JWT_ISSUER", "jeogram"),
 		},
 		Media: MediaConfig{
-			UploadDir:   getEnv("MEDIA_UPLOAD_DIR", "./uploads"),
-			MaxFileSize: getEnvInt64("MEDIA_MAX_FILE_SIZE", 25<<20), // 25MB
-			BaseURL:     getEnv("MEDIA_BASE_URL", "http://localhost:8080/media"),
-			TenorAPIKey: getEnv("TENOR_API_KEY", ""),
+			UploadDir:       getEnv("MEDIA_UPLOAD_DIR", "./uploads"),
+			MaxFileSize:     getEnvInt64("MEDIA_MAX_FILE_SIZE", 25<<20), // 25MB
+			BaseURL:         getEnv("MEDIA_BASE_URL", "http://localhost:8080/media"),
+			TenorAPIKey:     getEnv("TENOR_API_KEY", ""),
+			S3Enabled:       getEnvBool("MEDIA_S3_ENABLED", false),
+			S3Endpoint:      getEnv("MEDIA_S3_ENDPOINT", ""),
+			S3AccessKey:     getEnv("MEDIA_S3_ACCESS_KEY", ""),
+			S3SecretKey:     getEnv("MEDIA_S3_SECRET_KEY", ""),
+			S3Bucket:        getEnv("MEDIA_S3_BUCKET", "jeogram-media"),
+			S3UseSSL:        getEnvBool("MEDIA_S3_USE_SSL", false),
+			S3Region:        getEnv("MEDIA_S3_REGION", "us-east-1"),
+			StripEXIF:       getEnvBool("MEDIA_STRIP_EXIF", true),
+			ImageMaxDim:     getEnvInt("MEDIA_IMAGE_MAX_DIMENSION", 2048),
+			ThumbnailMaxDim: getEnvInt("MEDIA_THUMBNAIL_DIMENSION", 320),
+			ImageQuality:    getEnvInt("MEDIA_IMAGE_QUALITY", 82),
 		},
 		Metrics: MetricsConfig{
 			Enabled: getEnvBool("METRICS_ENABLED", true),
@@ -295,6 +371,15 @@ func Load() (*Config, error) {
 		Webhooks: WebhookConfig{
 			URLs:    getEnvSlice("WEBHOOK_URLS", nil),
 			Timeout: getEnvDuration("WEBHOOK_TIMEOUT", 5*time.Second),
+		},
+		LinkPreview: LinkPreviewConfig{
+			Enabled:      getEnvBool("LINK_PREVIEW_ENABLED", true),
+			Timeout:      getEnvDuration("LINK_PREVIEW_TIMEOUT", 4*time.Second),
+			AllowPrivate: getEnvBool("LINK_PREVIEW_ALLOW_PRIVATE", false),
+			MaxBytes:     getEnvInt64("LINK_PREVIEW_MAX_BYTES", 512<<10),
+		},
+		Bot: BotConfig{
+			TokenTTL: getEnvDuration("BOT_TOKEN_TTL", 365*24*time.Hour),
 		},
 		LANIP:         strings.TrimSpace(getEnv("LAN_IP", "")),
 		PublicBaseURL: strings.TrimRight(strings.TrimSpace(getEnv("PUBLIC_BASE_URL", "")), "/"),

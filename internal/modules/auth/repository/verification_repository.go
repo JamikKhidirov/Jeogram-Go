@@ -51,6 +51,25 @@ func (r *VerificationRepository) FindValid(ctx context.Context, target string, p
 	return &vc, nil
 }
 
+// FindValidByToken ищет действующий код по токену подтверждения из ссылки.
+func (r *VerificationRepository) FindValidByToken(ctx context.Context, token string, purpose domain.VerificationPurpose) (*domain.VerificationCode, error) {
+	if token == "" {
+		return nil, ErrCodeNotFound
+	}
+	var vc domain.VerificationCode
+	err := r.db.WithContext(ctx).
+		Where("token = ? AND purpose = ? AND used = ? AND expires_at > ?",
+			token, purpose, false, time.Now()).
+		First(&vc).Error
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, ErrCodeNotFound
+		}
+		return nil, err
+	}
+	return &vc, nil
+}
+
 // MarkUsed помечает код использованным.
 func (r *VerificationRepository) MarkUsed(ctx context.Context, id string) error {
 	return r.db.WithContext(ctx).Model(&domain.VerificationCode{}).

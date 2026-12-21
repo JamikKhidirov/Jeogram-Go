@@ -34,6 +34,7 @@ const (
 	StatusSuspended = "suspended"
 	RoleUser        = "user"
 	RoleAdmin       = "admin"
+	RoleBot         = "bot"
 )
 
 func (User) TableName() string { return "users" }

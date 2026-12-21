@@ -133,8 +133,8 @@ func TestSendCodeSMTP(t *testing.T) {
 		if !strings.Contains(head, "To: recipient@example.com") {
 			t.Errorf("missing To header: %q", head)
 		}
-		if !strings.Contains(head, "Content-Transfer-Encoding: base64") {
-			t.Errorf("missing base64 header: %q", head)
+		if !strings.Contains(head, "Content-Type: multipart/alternative;") {
+			t.Errorf("missing multipart header: %q", head)
 		}
 		var subj string
 		for _, line := range strings.Split(head, "\r\n") {
@@ -145,19 +145,102 @@ func TestSendCodeSMTP(t *testing.T) {
 		if subj != "Код подтверждения Jeogram" {
 			t.Errorf("subject = %q", subj)
 		}
-		decoded, err := io.ReadAll(base64.NewDecoder(base64.StdEncoding, strings.NewReader(body)))
-		if err != nil {
-			t.Fatalf("decode body: %v", err)
+		var boundary string
+		for _, line := range strings.Split(head, "\r\n") {
+			if strings.HasPrefix(line, "Content-Type: multipart/alternative;") {
+				if _, params, err := mime.ParseMediaType(strings.TrimPrefix(line, "Content-Type: ")); err == nil {
+					boundary = params["boundary"]
+				}
+			}
 		}
-		if !strings.Contains(string(decoded), "654321") {
-			t.Errorf("body does not contain code: %q", string(decoded))
+		if boundary == "" {
+			t.Fatalf("missing multipart boundary: %q", head)
 		}
-		if !strings.Contains(string(decoded), "подтверждение email") {
-			t.Errorf("body does not contain purpose label: %q", string(decoded))
+		textPart, htmlPart := decodeMultipart(t, body, boundary)
+		if !strings.Contains(textPart, "654321") {
+			t.Errorf("text part does not contain code: %q", textPart)
+		}
+		if !strings.Contains(textPart, "подтверждение email") {
+			t.Errorf("text part does not contain purpose label: %q", textPart)
+		}
+		if !strings.Contains(htmlPart, "654321") {
+			t.Errorf("html part does not contain code: %q", htmlPart)
+		}
+		if !strings.Contains(htmlPart, "<table") || !strings.Contains(htmlPart, "Jeogram") {
+			t.Errorf("html part is not a styled letter: %q", htmlPart)
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("SMTP server did not receive DATA")
 	}
+}
+
+func TestSendCodeLocalizedHTMLWithLink(t *testing.T) {
+	host, port, _, dataCh, closeFn := fakeSMTPServer(t)
+	defer closeFn()
+
+	m := New(config.SMTPConfig{
+		Enabled: true, Host: host, Port: port,
+		User: "sender@example.com", Password: "app-password", From: "sender@example.com",
+	})
+	link := "https://jeogram.example.com/auth/verify-email/confirm?token=abc123"
+	if err := m.SendCodeLocalized(context.Background(), "recipient@example.com", "777888", "email_verify", "en", link); err != nil {
+		t.Fatalf("SendCodeLocalized: %v", err)
+	}
+	select {
+	case raw := <-dataCh:
+		head, body, _ := strings.Cut(raw, "\r\n\r\n")
+		var subj string
+		for _, line := range strings.Split(head, "\r\n") {
+			if strings.HasPrefix(line, "Subject: ") {
+				subj, _ = new(mime.WordDecoder).DecodeHeader(strings.TrimPrefix(line, "Subject: "))
+			}
+		}
+		if subj != "Your Jeogram verification code" {
+			t.Errorf("subject = %q", subj)
+		}
+		var boundary string
+		for _, line := range strings.Split(head, "\r\n") {
+			if strings.HasPrefix(line, "Content-Type: multipart/alternative;") {
+				if _, params, err := mime.ParseMediaType(strings.TrimPrefix(line, "Content-Type: ")); err == nil {
+					boundary = params["boundary"]
+				}
+			}
+		}
+		textPart, htmlPart := decodeMultipart(t, body, boundary)
+		if !strings.Contains(textPart, link) || !strings.Contains(textPart, "email verification") {
+			t.Errorf("english text part unexpected: %q", textPart)
+		}
+		if !strings.Contains(htmlPart, link) || !strings.Contains(htmlPart, "Verify email") {
+			t.Errorf("english html part unexpected: %q", htmlPart)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("SMTP server did not receive DATA")
+	}
+}
+
+func decodeMultipart(t *testing.T, body, boundary string) (textPart, htmlPart string) {
+	t.Helper()
+	for _, chunk := range strings.Split(body, "--"+boundary) {
+		chunk = strings.TrimSpace(chunk)
+		if chunk == "" || chunk == "--" {
+			continue
+		}
+		head, partBody, ok := strings.Cut(chunk, "\r\n\r\n")
+		if !ok {
+			continue
+		}
+		decoded, err := io.ReadAll(base64.NewDecoder(base64.StdEncoding, strings.NewReader(partBody)))
+		if err != nil {
+			t.Fatalf("decode part: %v", err)
+		}
+		switch {
+		case strings.Contains(head, "text/plain"):
+			textPart = string(decoded)
+		case strings.Contains(head, "text/html"):
+			htmlPart = string(decoded)
+		}
+	}
+	return textPart, htmlPart
 }
 
 func TestSendDevModeDoesNotDial(t *testing.T) {

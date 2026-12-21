@@ -3,7 +3,10 @@ package handler
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
+	"html"
 	"net/http"
+	"strings"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jeogram/messenger/internal/modules/auth/domain"
@@ -48,6 +51,7 @@ func (h *AuthHandler) RegisterRoutes(r chi.Router) {
 	r.With(middleware.JWTAuth(h.jwt)).Post("/auth/resend-verification", h.ResendVerification)
 	r.Post("/auth/forgot-password", h.ForgotPassword)
 	r.Post("/auth/reset-password", h.ResetPassword)
+	r.Get("/auth/verify-email/confirm", h.ConfirmEmailLink)
 	r.With(middleware.JWTAuth(h.jwt)).Post("/auth/change-password", h.ChangePassword)
 	r.With(middleware.JWTAuth(h.jwt)).Post("/auth/change-email/request", h.RequestEmailChange)
 	r.With(middleware.JWTAuth(h.jwt)).Post("/auth/change-email", h.ChangeEmail)
@@ -219,6 +223,61 @@ func (h *AuthHandler) VerifyEmail(w http.ResponseWriter, r *http.Request) {
 
 type verifyEmailRequest struct {
 	Code string `json:"code"`
+}
+
+// ConfirmEmailLink подтверждает email по ссылке из письма и возвращает
+// локализованную HTML-страницу с результатом.
+// @Summary Подтверждение email по ссылке из письма
+// @Tags auth
+// @Produce html
+// @Param token query string true "токен из письма"
+// @Success 200 {string} string "HTML-страница"
+// @Router /auth/verify-email/confirm [get]
+func (h *AuthHandler) ConfirmEmailLink(w http.ResponseWriter, r *http.Request) {
+	token := strings.TrimSpace(r.URL.Query().Get("token"))
+	locale := "ru"
+	if strings.HasPrefix(strings.ToLower(r.Header.Get("Accept-Language")), "en") {
+		locale = "en"
+	}
+	if _, err := h.svc.VerifyEmailByToken(r.Context(), token); err != nil {
+		renderConfirmPage(w, locale, false)
+		return
+	}
+	renderConfirmPage(w, locale, true)
+}
+
+func renderConfirmPage(w http.ResponseWriter, locale string, ok bool) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(http.StatusOK)
+	title, heading, text, linkLabel := "Email подтверждён", "Email подтверждён", "Ваш адрес электронной почты успешно подтверждён. Теперь можно вернуться в приложение Jeogram.", "Открыть Jeogram"
+	if !ok {
+		title, heading, text = "Ссылка недействительна", "Ссылка недействительна", "Ссылка подтверждения недействительна или истекла. Запросите новое письмо в приложении Jeogram."
+	}
+	if locale == "en" {
+		title, heading, text, linkLabel = "Email confirmed", "Email confirmed", "Your email address has been successfully confirmed. You can now return to the Jeogram app.", "Open Jeogram"
+		if !ok {
+			title, heading, text = "Invalid link", "Invalid link", "This confirmation link is invalid or has expired. Request a new email in the Jeogram app."
+		}
+	}
+	icon := "✓"
+	accent := "#16a34a"
+	if !ok {
+		icon = "!"
+		accent = "#dc2626"
+	}
+	page := fmt.Sprintf(`<!DOCTYPE html><html lang="%s"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>%s</title></head>
+<body style="margin:0;padding:0;background:#f3f5f9;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;color:#1f2937;">
+<table role="presentation" width="100%%" cellpadding="0" cellspacing="0" style="min-height:100vh;background:#f3f5f9;"><tr><td align="center" style="padding:32px 16px;">
+<table role="presentation" cellpadding="0" cellspacing="0" style="max-width:480px;width:100%%;background:#fff;border-radius:16px;overflow:hidden;box-shadow:0 8px 30px rgba(15,23,42,.08);">
+<tr><td style="background:linear-gradient(135deg,#2563eb,#7c3aed);padding:24px 28px;color:#fff;font-size:22px;font-weight:700;">Jeogram</td></tr>
+<tr><td style="padding:32px 28px;text-align:center;">
+<div style="width:64px;height:64px;line-height:64px;border-radius:50%%;margin:0 auto 18px;background:%s;color:#fff;font-size:32px;font-weight:700;">%s</div>
+<h1 style="margin:0 0 12px;font-size:22px;color:#111827;">%s</h1>
+<p style="margin:0 0 24px;font-size:15px;line-height:1.6;color:#4b5563;">%s</p>
+<a href="/" style="display:inline-block;padding:12px 24px;border-radius:10px;background:#2563eb;color:#fff;text-decoration:none;font-weight:600;">%s</a>
+</td></tr></table></td></tr></table></body></html>`,
+		locale, html.EscapeString(title), accent, icon, html.EscapeString(heading), html.EscapeString(text), html.EscapeString(linkLabel))
+	_, _ = w.Write([]byte(page))
 }
 
 // ResendVerification повторно отправляет код подтверждения email.

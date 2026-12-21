@@ -6,6 +6,7 @@ import (
 
 	"github.com/glebarez/sqlite"
 	authdomain "github.com/jeogram/messenger/internal/modules/auth/domain"
+	botdomain "github.com/jeogram/messenger/internal/modules/bot/domain"
 	calldomain "github.com/jeogram/messenger/internal/modules/calls/domain"
 	chatdomain "github.com/jeogram/messenger/internal/modules/chat/domain"
 	contactdomain "github.com/jeogram/messenger/internal/modules/contact/domain"
@@ -33,6 +34,10 @@ func NewTestDB(t *testing.T) *gorm.DB {
 		&messagedomain.ReadReceipt{},
 		&messagedomain.Reaction{},
 		&messagedomain.PinnedMessage{},
+		&messagedomain.Poll{},
+		&messagedomain.PollVote{},
+		&messagedomain.LinkPreview{},
+		&botdomain.Bot{},
 		&notificationdomain.DeviceToken{},
 		&notificationdomain.Notification{},
 		&calldomain.Call{},

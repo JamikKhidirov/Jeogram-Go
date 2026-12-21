@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -19,23 +18,38 @@ import (
 	"gorm.io/gorm"
 )
 
-// MediaService stores uploaded files on local disk and tracks metadata by UUID.
+// MediaService stores uploaded files (local disk or S3/MinIO), processes images
+// (EXIF stripping, downscale, thumbnails) and tracks metadata by UUID.
 type MediaService struct {
 	cfg        config.MediaConfig
 	repo       *repository.MediaRepository
 	httpClient *http.Client
+	storage    objectStorage
 }
 
 // NewMediaService builds a MediaService.
 func NewMediaService(cfg config.MediaConfig, db *gorm.DB) (*MediaService, error) {
-	if err := os.MkdirAll(cfg.UploadDir, 0o755); err != nil {
+	store, err := newObjectStorage(context.Background(), cfg)
+	if err != nil {
 		return nil, err
 	}
-	return &MediaService{cfg: cfg, repo: repository.NewMediaRepository(db), httpClient: &http.Client{Timeout: 10 * time.Second}}, nil
+	return &MediaService{cfg: cfg, repo: repository.NewMediaRepository(db), httpClient: &http.Client{Timeout: 10 * time.Second}, storage: store}, nil
 }
 
-// Save validates and persists an uploaded file, returning its metadata (with id).
+// StorageKind сообщает тип хранилища ("local" или "s3").
+func (s *MediaService) StorageKind() string {
+	if s.storage == nil {
+		return "local"
+	}
+	return s.storage.Kind()
+}
+
+// Save validates, processes and persists an uploaded file, returning metadata (with id).
 func (s *MediaService) Save(ctx context.Context, ownerID string, mediaType domain.MediaType, contentType, filename string, data []byte) (*domain.MediaRecord, error) {
+	contentType = strings.ToLower(strings.TrimSpace(strings.Split(contentType, ";")[0]))
+	if contentType == "" {
+		contentType = http.DetectContentType(data)
+	}
 	if !allowed(s.AllowedTypes(mediaType), contentType) {
 		return nil, fmt.Errorf("unsupported content type %q for %s", contentType, mediaType)
 	}
@@ -48,27 +62,58 @@ func (s *MediaService) Save(ctx context.Context, ownerID string, mediaType domai
 	}
 
 	id := uuid.NewString()
+	var (
+		thumbData []byte
+		thumbExt  string
+		thumbCT   string
+		width     int
+		height    int
+	)
+	isImage := mediaType == domain.MediaImage || mediaType == domain.MediaAvatar || mediaType == domain.MediaGif || mediaType == domain.MediaSticker
+	if isImage {
+		if processed, ok := processImage(data, contentType, s.cfg); ok {
+			data = processed.Main
+			contentType = processed.ContentType
+			if processed.Ext != "" {
+				ext = processed.Ext
+			}
+			width, height = processed.Width, processed.Height
+			thumbData, thumbExt, thumbCT = processed.Thumbnail, processed.ThumbnailExt, processed.ThumbContentTy
+		} else {
+			width, height = imageDimensions(data)
+		}
+	}
 	stored := fmt.Sprintf("%s%s", id, ext)
-	dir := filepath.Join(s.cfg.UploadDir, string(mediaType))
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	key := fmt.Sprintf("%s/%s", mediaType, stored)
+	if err := s.storage.Put(ctx, key, data, contentType); err != nil {
 		return nil, err
 	}
-	dst := filepath.Join(dir, stored)
-	if err := os.WriteFile(dst, data, 0o600); err != nil {
-		return nil, err
-	}
-	url := fmt.Sprintf("%s/%s/%s", strings.TrimRight(s.cfg.BaseURL, "/"), mediaType, stored)
+	base := strings.TrimRight(s.cfg.BaseURL, "/")
 	rec := &domain.MediaRecord{
 		OwnerID:     ownerID,
 		Type:        mediaType,
 		ContentType: contentType,
 		Filename:    filename,
-		URL:         url,
+		URL:         base + "/" + key,
+		StorageKey:  key,
+		Width:       width,
+		Height:      height,
 		Size:        int64(len(data)),
 		CreatedAt:   time.Now(),
 	}
+	if len(thumbData) > 0 && thumbExt != "" {
+		thumbKey := fmt.Sprintf("%s/%s.thumb%s", mediaType, id, thumbExt)
+		if err := s.storage.Put(ctx, thumbKey, thumbData, thumbCT); err == nil {
+			rec.ThumbnailKey = thumbKey
+			rec.ThumbnailURL = base + "/" + thumbKey
+		}
+	}
 	if s.repo != nil {
 		if err := s.repo.Create(ctx, rec); err != nil {
+			_ = s.storage.Delete(ctx, key)
+			if rec.ThumbnailKey != "" {
+				_ = s.storage.Delete(ctx, rec.ThumbnailKey)
+			}
 			return nil, err
 		}
 	}
@@ -83,7 +128,7 @@ func (s *MediaService) Get(ctx context.Context, id string) (*domain.MediaRecord,
 	return s.repo.Get(ctx, id)
 }
 
-// Delete removes the media record and the underlying file.
+// Delete removes the media record and the underlying file(s).
 func (s *MediaService) Delete(ctx context.Context, id string) error {
 	if s.repo == nil {
 		return repository.ErrMediaNotFound
@@ -92,24 +137,61 @@ func (s *MediaService) Delete(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
-	if p, err := s.PathFor(rec.URL); err == nil {
-		_ = os.Remove(p)
+	key := rec.StorageKey
+	if key == "" {
+		key, _ = s.KeyForURL(rec.URL)
+	}
+	if key != "" {
+		_ = s.storage.Delete(ctx, key)
+	}
+	if rec.ThumbnailKey != "" {
+		_ = s.storage.Delete(ctx, rec.ThumbnailKey)
 	}
 	return s.repo.Delete(ctx, id)
 }
 
-// PathFor resolves a stored URL back to a filesystem path (for serving).
-func (s *MediaService) PathFor(url string) (string, error) {
+// KeyForURL resolves a stored public URL back to its storage key.
+func (s *MediaService) KeyForURL(url string) (string, error) {
 	trimmed := strings.TrimPrefix(url, strings.TrimRight(s.cfg.BaseURL, "/")+"/")
-	parts := strings.SplitN(trimmed, "/", 2)
-	if len(parts) != 2 {
+	if trimmed == url || trimmed == "" {
 		return "", fmt.Errorf("invalid media url")
 	}
-	p := filepath.Join(s.cfg.UploadDir, filepath.Clean(parts[0]), filepath.Clean(parts[1]))
-	if !strings.HasPrefix(p, filepath.Clean(s.cfg.UploadDir)) {
+	trimmed = strings.TrimLeft(trimmed, "/")
+	if strings.Contains(trimmed, "..") {
 		return "", fmt.Errorf("path traversal denied")
 	}
-	return p, nil
+	return trimmed, nil
+}
+
+// LoadByKey reads an object from storage by key.
+func (s *MediaService) LoadByKey(ctx context.Context, key string) ([]byte, error) {
+	if key == "" || strings.Contains(key, "..") {
+		return nil, fmt.Errorf("invalid media key")
+	}
+	return s.storage.Get(ctx, strings.TrimLeft(key, "/"))
+}
+
+// LoadByURL reads an object from storage by its public URL.
+func (s *MediaService) LoadByURL(ctx context.Context, url string) ([]byte, error) {
+	key, err := s.KeyForURL(url)
+	if err != nil {
+		return nil, err
+	}
+	return s.LoadByKey(ctx, key)
+}
+
+// LoadThumbnail reads the thumbnail of a record; if no thumbnail exists it
+// falls back to the original file.
+func (s *MediaService) LoadThumbnail(ctx context.Context, rec *domain.MediaRecord) ([]byte, error) {
+	if rec.ThumbnailKey != "" {
+		if data, err := s.LoadByKey(ctx, rec.ThumbnailKey); err == nil {
+			return data, nil
+		}
+	}
+	if rec.StorageKey != "" {
+		return s.LoadByKey(ctx, rec.StorageKey)
+	}
+	return s.LoadByURL(ctx, rec.URL)
 }
 
 // DeleteByURL removes a stored file and its media record by public URL.
@@ -120,8 +202,8 @@ func (s *MediaService) DeleteByURL(ctx context.Context, url string) error {
 			return s.Delete(ctx, rec.ID)
 		}
 	}
-	if p, err := s.PathFor(url); err == nil {
-		_ = os.Remove(p)
+	if key, err := s.KeyForURL(url); err == nil {
+		_ = s.storage.Delete(ctx, key)
 	}
 	return nil
 }

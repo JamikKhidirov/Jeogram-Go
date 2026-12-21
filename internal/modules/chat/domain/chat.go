@@ -8,6 +8,7 @@ type ChatType string
 const (
 	ChatTypePrivate ChatType = "private"
 	ChatTypeGroup   ChatType = "group"
+	ChatTypeChannel ChatType = "channel"
 )
 
 // Роли участников чата.
@@ -28,15 +29,17 @@ const (
 
 // Chat is a conversation container.
 type Chat struct {
-	ID          string    `gorm:"type:uuid;primary_key" json:"id"`
-	Type        ChatType  `gorm:"size:16;not null" json:"type"`
-	Title       string    `gorm:"size:128" json:"title,omitempty"`
-	AvatarURL   string    `gorm:"size:512" json:"avatar_url,omitempty"`
-	Description string    `gorm:"type:text" json:"description,omitempty"`
-	InviteCode  string    `gorm:"size:32;index" json:"invite_code,omitempty"`
-	Encryption  string    `gorm:"size:16;not null;default:'none'" json:"encryption"`
-	CreatedAt   time.Time `json:"created_at"`
-	UpdatedAt   time.Time `json:"updated_at"`
+	ID                string    `gorm:"type:uuid;primary_key" json:"id"`
+	Type              ChatType  `gorm:"size:16;not null" json:"type"`
+	Title             string    `gorm:"size:128" json:"title,omitempty"`
+	AvatarURL         string    `gorm:"size:512" json:"avatar_url,omitempty"`
+	Description       string    `gorm:"type:text" json:"description,omitempty"`
+	InviteCode        string    `gorm:"size:32;index" json:"invite_code,omitempty"`
+	Username          string    `gorm:"size:64;index" json:"username,omitempty"`
+	DefaultTTLSeconds int       `gorm:"default:0" json:"default_ttl_seconds,omitempty"`
+	Encryption        string    `gorm:"size:16;not null;default:'none'" json:"encryption"`
+	CreatedAt         time.Time `json:"created_at"`
+	UpdatedAt         time.Time `json:"updated_at"`
 }
 
 func (Chat) TableName() string { return "chats" }
@@ -77,21 +80,24 @@ type ChatMember struct {
 
 // PublicChat is the safe projection of a Chat.
 type PublicChat struct {
-	ID           string       `json:"id"`
-	Type         ChatType     `json:"type"`
-	Title        string       `json:"title,omitempty"`
-	AvatarURL    string       `json:"avatar_url,omitempty"`
-	Description  string       `json:"description,omitempty"`
-	InviteCode   string       `json:"invite_code,omitempty"`
-	Encryption   string       `json:"encryption"`
-	Participants []string     `json:"participants,omitempty"`
-	Members      []ChatMember `json:"members,omitempty"`
-	Pinned       bool         `json:"pinned"`
-	Archived     bool         `json:"archived"`
-	Muted        bool         `json:"muted"`
-	UnreadCount  int64        `json:"unread_count"`
-	LastMessage  *LastMessage `json:"last_message"`
-	CreatedAt    string       `json:"created_at"`
+	ID                string       `json:"id"`
+	Type              ChatType     `json:"type"`
+	Title             string       `json:"title,omitempty"`
+	AvatarURL         string       `json:"avatar_url,omitempty"`
+	Description       string       `json:"description,omitempty"`
+	InviteCode        string       `json:"invite_code,omitempty"`
+	Username          string       `json:"username,omitempty"`
+	DefaultTTLSeconds int          `json:"default_ttl_seconds,omitempty"`
+	Subscribers       int64        `json:"subscribers,omitempty"`
+	Encryption        string       `json:"encryption"`
+	Participants      []string     `json:"participants,omitempty"`
+	Members           []ChatMember `json:"members,omitempty"`
+	Pinned            bool         `json:"pinned"`
+	Archived          bool         `json:"archived"`
+	Muted             bool         `json:"muted"`
+	UnreadCount       int64        `json:"unread_count"`
+	LastMessage       *LastMessage `json:"last_message"`
+	CreatedAt         string       `json:"created_at"`
 }
 
 // CreatePrivateChatRequest creates a 1:1 conversation with another user.
@@ -105,6 +111,24 @@ type CreateGroupChatRequest struct {
 	Description    string   `json:"description" validate:"omitempty,max=500"`
 	ParticipantIDs []string `json:"participant_ids" validate:"required,min=1,dive,required"`
 	AvatarURL      string   `json:"avatar_url" validate:"omitempty,url,max=512"`
+}
+
+// CreateChannelRequest создаёт публичный канал.
+type CreateChannelRequest struct {
+	Title             string `json:"title" validate:"required,max=128"`
+	Username          string `json:"username,omitempty" validate:"omitempty,max=32"`
+	Description       string `json:"description,omitempty" validate:"omitempty,max=1000"`
+	DefaultTTLSeconds int    `json:"default_ttl_seconds,omitempty"`
+}
+
+// SetChannelUsernameRequest меняет публичный @username канала.
+type SetChannelUsernameRequest struct {
+	Username string `json:"username" validate:"required"`
+}
+
+// SetChannelSettingsRequest меняет настройки канала (TTL по умолчанию).
+type SetChannelSettingsRequest struct {
+	DefaultTTLSeconds *int `json:"default_ttl_seconds"`
 }
 
 // JoinChatRequest joins a group chat by invite code.

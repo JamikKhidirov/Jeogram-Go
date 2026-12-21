@@ -21,6 +21,7 @@ type ctxKey string
 const (
 	UserIDKey ctxKey = "user_id"
 	EmailKey  ctxKey = "email"
+	ScopeKey  ctxKey = "scope"
 )
 
 var httpRequests = promauto.NewCounterVec(prometheus.CounterOpts{
@@ -67,6 +68,7 @@ func JWTAuth(j *auth.JWT) func(http.Handler) http.Handler {
 			}
 			ctx := context.WithValue(r.Context(), UserIDKey, claims.UserID)
 			ctx = context.WithValue(ctx, EmailKey, claims.Email)
+			ctx = context.WithValue(ctx, ScopeKey, claims.Scope)
 			next.ServeHTTP(w, r.WithContext(ctx))
 		})
 	}
@@ -79,6 +81,17 @@ func UserID(r *http.Request) string {
 	}
 	return ""
 }
+
+// Scope returns the token scope from context (empty for normal user tokens).
+func Scope(r *http.Request) string {
+	if v, ok := r.Context().Value(ScopeKey).(string); ok {
+		return v
+	}
+	return ""
+}
+
+// IsBot reports whether the request was authenticated with a bot token.
+func IsBot(r *http.Request) bool { return Scope(r) == "bot" }
 
 // RequireAdmin allows the request to proceed only if the authenticated user is
 // in the provided admin ID list. A list containing "*" grants admin access to

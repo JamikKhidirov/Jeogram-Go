@@ -122,6 +122,35 @@ definitions:
       phone:
         type: string
     type: object
+  github_com_jeogram_messenger_internal_modules_bot_domain.CreateBotRequest:
+    properties:
+      description:
+        maxLength: 1000
+        type: string
+      name:
+        maxLength: 128
+        type: string
+      username:
+        maxLength: 32
+        minLength: 4
+        type: string
+      webhook_url:
+        type: string
+    required:
+    - name
+    - username
+    type: object
+  github_com_jeogram_messenger_internal_modules_bot_domain.UpdateBotRequest:
+    properties:
+      active:
+        type: boolean
+      description:
+        type: string
+      name:
+        type: string
+      webhook_url:
+        type: string
+    type: object
   github_com_jeogram_messenger_internal_modules_calls_handler.muteRequest:
     properties:
       kind:
@@ -181,6 +210,22 @@ definitions:
     - chat_id
     - type
     type: object
+  github_com_jeogram_messenger_internal_modules_chat_domain.CreateChannelRequest:
+    properties:
+      default_ttl_seconds:
+        type: integer
+      description:
+        maxLength: 1000
+        type: string
+      title:
+        maxLength: 128
+        type: string
+      username:
+        maxLength: 32
+        type: string
+    required:
+    - title
+    type: object
   github_com_jeogram_messenger_internal_modules_chat_domain.CreateGroupChatRequest:
     properties:
       avatar_url:
@@ -214,6 +259,18 @@ definitions:
         type: string
     required:
     - invite_code
+    type: object
+  github_com_jeogram_messenger_internal_modules_chat_domain.SetChannelSettingsRequest:
+    properties:
+      default_ttl_seconds:
+        type: integer
+    type: object
+  github_com_jeogram_messenger_internal_modules_chat_domain.SetChannelUsernameRequest:
+    properties:
+      username:
+        type: string
+    required:
+    - username
     type: object
   github_com_jeogram_messenger_internal_modules_contact_domain.AddContactRequest:
     properties:
@@ -254,6 +311,44 @@ definitions:
     required:
     - prekeys
     type: object
+  github_com_jeogram_messenger_internal_modules_message_domain.CreatePollPayload:
+    properties:
+      anonymous:
+        type: boolean
+      closes_at:
+        type: string
+      multiple:
+        type: boolean
+      options:
+        items:
+          type: string
+        type: array
+      question:
+        type: string
+    type: object
+  github_com_jeogram_messenger_internal_modules_message_domain.CreatePollRequest:
+    properties:
+      anonymous:
+        type: boolean
+      chat_id:
+        type: string
+      closes_at:
+        type: string
+      multiple:
+        type: boolean
+      options:
+        items:
+          type: string
+        maxItems: 10
+        minItems: 2
+        type: array
+      question:
+        type: string
+    required:
+    - chat_id
+    - options
+    - question
+    type: object
   github_com_jeogram_messenger_internal_modules_message_domain.EditMessageRequest:
     properties:
       text:
@@ -291,6 +386,8 @@ definitions:
         type: string
       media_url:
         type: string
+      poll:
+        $ref: '#/definitions/github_com_jeogram_messenger_internal_modules_message_domain.CreatePollPayload'
       reply_to:
         type: string
       scheduled_at:
@@ -298,6 +395,9 @@ definitions:
         type: string
       text:
         type: string
+      ttl_seconds:
+        description: disappearing message TTL (0 = chat default / off)
+        type: integer
       type:
         enum:
         - text
@@ -307,10 +407,23 @@ definitions:
         - document
         - gif
         - sticker
+        - poll
         type: string
     required:
     - chat_id
     - type
+    type: object
+  github_com_jeogram_messenger_internal_modules_message_domain.VotePollRequest:
+    properties:
+      option_index:
+        type: integer
+    type: object
+  github_com_jeogram_messenger_internal_modules_message_handler.linkPreviewRequest:
+    properties:
+      force:
+        type: boolean
+      url:
+        type: string
     type: object
   github_com_jeogram_messenger_internal_modules_notification_domain.MarkReadRequest:
     properties:
@@ -898,6 +1011,13 @@ definitions:
         type: array
     required:
     - user_ids
+    type: object
+  modules_message_handler.linkPreviewRequest:
+    properties:
+      force:
+        type: boolean
+      url:
+        type: string
     type: object
   modules_user_handler.userStatusRequest:
     properties:
@@ -1621,6 +1741,24 @@ paths:
       summary: Подтверждение email кодом
       tags:
       - auth
+  /auth/verify-email/confirm:
+    get:
+      parameters:
+      - description: токен из письма
+        in: query
+        name: token
+        required: true
+        type: string
+      produces:
+      - text/html
+      responses:
+        "200":
+          description: HTML-страница
+          schema:
+            type: string
+      summary: Подтверждение email по ссылке из письма
+      tags:
+      - auth
   /auth/verify-otp:
     post:
       consumes:
@@ -1642,6 +1780,128 @@ paths:
       summary: Вход по телефону и OTP-коду
       tags:
       - auth
+  /bots:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_jeogram_messenger_internal_pkg_response.APIResponse'
+      security:
+      - BearerAuth: []
+      summary: Мои боты
+      tags:
+      - bots
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: параметры бота
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/github_com_jeogram_messenger_internal_modules_bot_domain.CreateBotRequest'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/github_com_jeogram_messenger_internal_pkg_response.APIResponse'
+      security:
+      - BearerAuth: []
+      summary: Создать бота
+      tags:
+      - bots
+  /bots/{id}:
+    delete:
+      parameters:
+      - description: id бота
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_jeogram_messenger_internal_pkg_response.APIResponse'
+      security:
+      - BearerAuth: []
+      summary: Удалить бота
+      tags:
+      - bots
+    get:
+      parameters:
+      - description: id бота
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_jeogram_messenger_internal_pkg_response.APIResponse'
+      security:
+      - BearerAuth: []
+      summary: Получить бота
+      tags:
+      - bots
+    put:
+      consumes:
+      - application/json
+      parameters:
+      - description: id бота
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: поля для обновления
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/github_com_jeogram_messenger_internal_modules_bot_domain.UpdateBotRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_jeogram_messenger_internal_pkg_response.APIResponse'
+      security:
+      - BearerAuth: []
+      summary: Обновить бота
+      tags:
+      - bots
+  /bots/{id}/rotate-token:
+    post:
+      parameters:
+      - description: id бота
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_jeogram_messenger_internal_pkg_response.APIResponse'
+      security:
+      - BearerAuth: []
+      summary: Перевыпустить токен бота
+      tags:
+      - bots
   /calls:
     post:
       consumes:
@@ -2091,6 +2351,165 @@ paths:
       summary: WebRTC-сигналинг (WebSocket)
       tags:
       - calls
+  /channels:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: параметры канала
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/github_com_jeogram_messenger_internal_modules_chat_domain.CreateChannelRequest'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/github_com_jeogram_messenger_internal_pkg_response.APIResponse'
+      security:
+      - BearerAuth: []
+      summary: Создать канал
+      tags:
+      - channels
+  /channels/{channel_id}:
+    get:
+      parameters:
+      - description: id или @username канала
+        in: path
+        name: channel_id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_jeogram_messenger_internal_pkg_response.APIResponse'
+      security:
+      - BearerAuth: []
+      summary: Получить канал
+      tags:
+      - channels
+  /channels/{channel_id}/settings:
+    put:
+      consumes:
+      - application/json
+      parameters:
+      - description: id канала
+        in: path
+        name: channel_id
+        required: true
+        type: string
+      - description: настройки
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/github_com_jeogram_messenger_internal_modules_chat_domain.SetChannelSettingsRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_jeogram_messenger_internal_pkg_response.APIResponse'
+      security:
+      - BearerAuth: []
+      summary: Настройки канала
+      tags:
+      - channels
+  /channels/{channel_id}/subscribe:
+    post:
+      parameters:
+      - description: id или @username канала
+        in: path
+        name: channel_id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_jeogram_messenger_internal_pkg_response.APIResponse'
+      security:
+      - BearerAuth: []
+      summary: Подписаться на канал
+      tags:
+      - channels
+  /channels/{channel_id}/unsubscribe:
+    post:
+      parameters:
+      - description: id или @username канала
+        in: path
+        name: channel_id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_jeogram_messenger_internal_pkg_response.APIResponse'
+      security:
+      - BearerAuth: []
+      summary: Отписаться от канала
+      tags:
+      - channels
+  /channels/{channel_id}/username:
+    put:
+      consumes:
+      - application/json
+      parameters:
+      - description: id канала
+        in: path
+        name: channel_id
+        required: true
+        type: string
+      - description: новый username
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/github_com_jeogram_messenger_internal_modules_chat_domain.SetChannelUsernameRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_jeogram_messenger_internal_pkg_response.APIResponse'
+      security:
+      - BearerAuth: []
+      summary: Изменить username канала
+      tags:
+      - channels
+  /channels/search:
+    get:
+      parameters:
+      - description: название или username
+        in: query
+        name: q
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_jeogram_messenger_internal_pkg_response.APIResponse'
+      security:
+      - BearerAuth: []
+      summary: Поиск каналов
+      tags:
+      - channels
   /chats:
     get:
       parameters:
@@ -3089,7 +3508,7 @@ paths:
         name: body
         required: true
         schema:
-          $ref: '#/definitions/modules_contact_handler.syncRequest'
+          $ref: '#/definitions/github_com_jeogram_messenger_internal_modules_contact_handler.syncRequest'
       produces:
       - application/json
       responses:
@@ -3147,6 +3566,52 @@ paths:
       summary: Get a one-time prekey for a user
       tags:
       - e2ee
+  /link-preview:
+    get:
+      parameters:
+      - description: ссылка
+        in: query
+        name: url
+        required: true
+        type: string
+      - description: обновить кэш
+        in: query
+        name: force
+        type: boolean
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_jeogram_messenger_internal_pkg_response.APIResponse'
+      security:
+      - BearerAuth: []
+      summary: Превью ссылки
+      tags:
+      - messages
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: ссылка
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/github_com_jeogram_messenger_internal_modules_message_handler.linkPreviewRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_jeogram_messenger_internal_pkg_response.APIResponse'
+      security:
+      - BearerAuth: []
+      summary: Превью ссылки (POST)
+      tags:
+      - messages
   /media/{id}:
     delete:
       parameters:
@@ -3403,6 +3868,26 @@ paths:
       summary: Переслать сообщение
       tags:
       - messages
+  /messages/{id}/poll:
+    get:
+      parameters:
+      - description: id сообщения
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_jeogram_messenger_internal_pkg_response.APIResponse'
+      security:
+      - BearerAuth: []
+      summary: Опрос сообщения
+      tags:
+      - polls
   /messages/{id}/reactions:
     delete:
       parameters:
@@ -4501,6 +4986,77 @@ paths:
       summary: Отправить Wi-Fi сети
       tags:
       - phone
+  /polls:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: опрос
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/github_com_jeogram_messenger_internal_modules_message_domain.CreatePollRequest'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/github_com_jeogram_messenger_internal_pkg_response.APIResponse'
+      security:
+      - BearerAuth: []
+      summary: Создать опрос
+      tags:
+      - polls
+  /polls/{id}:
+    get:
+      parameters:
+      - description: id опроса
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_jeogram_messenger_internal_pkg_response.APIResponse'
+      security:
+      - BearerAuth: []
+      summary: Получить опрос
+      tags:
+      - polls
+  /polls/{id}/vote:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: id опроса
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: номер варианта
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/github_com_jeogram_messenger_internal_modules_message_domain.VotePollRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_jeogram_messenger_internal_pkg_response.APIResponse'
+      security:
+      - BearerAuth: []
+      summary: Проголосовать в опросе
+      tags:
+      - polls
   /socket.io/:
     get:
       description: 'Тот же realtime-канал, что и `/ws`, но поверх протокола Socket.IO.

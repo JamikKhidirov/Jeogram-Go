@@ -2,7 +2,9 @@ package handler
 
 import (
 	"io"
+	"mime"
 	"net/http"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -86,7 +88,11 @@ func (h *MediaHandler) Upload(w http.ResponseWriter, r *http.Request) {
 		response.WriteError(w, http.StatusBadRequest, "bad_request", err.Error())
 		return
 	}
-	response.WriteCreated(w, map[string]interface{}{"id": rec.ID, "url": rec.URL, "type": string(rec.Type)})
+	response.WriteCreated(w, map[string]interface{}{
+		"id": rec.ID, "url": rec.URL, "type": string(rec.Type),
+		"thumbnail_url": rec.ThumbnailURL, "width": rec.Width, "height": rec.Height,
+		"size": rec.Size, "content_type": rec.ContentType,
+	})
 }
 
 // Serve отдаёт загруженный медиафайл по URL.
@@ -100,13 +106,13 @@ func (h *MediaHandler) Upload(w http.ResponseWriter, r *http.Request) {
 func (h *MediaHandler) Serve(w http.ResponseWriter, r *http.Request) {
 	mediaType := chi.URLParam(r, "type")
 	file := chi.URLParam(r, "file")
-	url := strings.TrimRight(h.svc.BaseURL(), "/") + "/" + mediaType + "/" + file
-	path, err := h.svc.PathFor(url)
+	key := mediaType + "/" + file
+	data, err := h.svc.LoadByKey(r.Context(), key)
 	if err != nil {
 		response.WriteError(w, http.StatusNotFound, "not_found", "media not found")
 		return
 	}
-	http.ServeFile(w, r, path)
+	writeMediaBytes(w, data, contentTypeForKey(key))
 }
 
 // GetByID отдаёт файл по id (inline, с корректным Content-Type) и метаданные.
@@ -124,16 +130,16 @@ func (h *MediaHandler) GetByID(w http.ResponseWriter, r *http.Request) {
 		response.WriteError(w, http.StatusNotFound, "not_found", "media not found")
 		return
 	}
-	path, err := h.svc.PathFor(rec.URL)
+	data, err := h.svc.LoadByURL(r.Context(), rec.URL)
 	if err != nil {
 		response.WriteError(w, http.StatusNotFound, "not_found", "media not found")
 		return
 	}
-	if rec.ContentType != "" {
-		w.Header().Set("Content-Type", rec.ContentType)
+	ct := rec.ContentType
+	if ct == "" {
+		ct = contentTypeForKey(rec.StorageKey)
 	}
-	w.Header().Set("Content-Length", strconv.FormatInt(rec.Size, 10))
-	http.ServeFile(w, r, path)
+	writeMediaBytes(w, data, ct)
 }
 
 // Download отдаёт файл по id как вложение (Content-Disposition: attachment).
@@ -150,13 +156,13 @@ func (h *MediaHandler) Download(w http.ResponseWriter, r *http.Request) {
 		response.WriteError(w, http.StatusNotFound, "not_found", "media not found")
 		return
 	}
-	path, err := h.svc.PathFor(rec.URL)
+	data, err := h.svc.LoadByURL(r.Context(), rec.URL)
 	if err != nil {
 		response.WriteError(w, http.StatusNotFound, "not_found", "media not found")
 		return
 	}
 	w.Header().Set("Content-Disposition", "attachment; filename=\""+rec.Filename+"\"")
-	http.ServeFile(w, r, path)
+	writeMediaBytes(w, data, rec.ContentType)
 }
 
 // Thumbnail отдаёт превью (для image/video — сам файл; для документов — 404).
@@ -179,12 +185,39 @@ func (h *MediaHandler) Thumbnail(w http.ResponseWriter, r *http.Request) {
 		response.WriteError(w, http.StatusNotFound, "not_found", "no thumbnail for this media type")
 		return
 	}
-	path, err := h.svc.PathFor(rec.URL)
+	data, err := h.svc.LoadThumbnail(r.Context(), rec)
 	if err != nil {
 		response.WriteError(w, http.StatusNotFound, "not_found", "media not found")
 		return
 	}
-	http.ServeFile(w, r, path)
+	ct := rec.ContentType
+	if rec.ThumbnailKey != "" {
+		ct = contentTypeForKey(rec.ThumbnailKey)
+	}
+	writeMediaBytes(w, data, ct)
+}
+
+func contentTypeForKey(key string) string {
+	ext := strings.ToLower(filepath.Ext(key))
+	if ct := mime.TypeByExtension(ext); ct != "" {
+		return ct
+	}
+	switch ext {
+	case ".webp":
+		return "image/webp"
+	case ".mkv":
+		return "video/x-matroska"
+	}
+	return "application/octet-stream"
+}
+
+func writeMediaBytes(w http.ResponseWriter, data []byte, contentType string) {
+	if contentType != "" {
+		w.Header().Set("Content-Type", contentType)
+	}
+	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
+	w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+	_, _ = w.Write(data)
 }
 
 // GIFSearch ищет GIF через Tenor (требует TENOR_API_KEY).

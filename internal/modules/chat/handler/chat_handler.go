@@ -67,6 +67,13 @@ func (h *ChatHandler) RegisterRoutes(r chi.Router) {
 	r.With(middleware.JWTAuth(h.jwt)).Post("/chats/{chat_id}/avatar", h.UpdateAvatar)
 	r.With(middleware.JWTAuth(h.jwt)).Post("/chats/{chat_id}/avatar/upload", h.UploadAvatar)
 	r.With(middleware.JWTAuth(h.jwt)).Delete("/chats/{chat_id}/avatar", h.DeleteAvatar)
+	r.With(middleware.JWTAuth(h.jwt)).Post("/channels", h.CreateChannel)
+	r.With(middleware.JWTAuth(h.jwt)).Get("/channels/search", h.SearchChannels)
+	r.With(middleware.JWTAuth(h.jwt)).Get("/channels/{channel_id}", h.GetChannel)
+	r.With(middleware.JWTAuth(h.jwt)).Post("/channels/{channel_id}/subscribe", h.SubscribeChannel)
+	r.With(middleware.JWTAuth(h.jwt)).Post("/channels/{channel_id}/unsubscribe", h.UnsubscribeChannel)
+	r.With(middleware.JWTAuth(h.jwt)).Put("/channels/{channel_id}/username", h.SetChannelUsername)
+	r.With(middleware.JWTAuth(h.jwt)).Put("/channels/{channel_id}/settings", h.SetChannelSettings)
 }
 
 // Search ищет чаты пользователя по названию.
@@ -698,6 +705,178 @@ func (h *ChatHandler) Unmute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	response.WriteOK(w, map[string]string{"status": "unmuted"})
+}
+
+// --- Каналы ---
+
+// CreateChannel создаёт публичный канал.
+// @Summary Создать канал
+// @Tags channels
+// @Accept json
+// @Produce json
+// @Security BearerAuth
+// @Param body body domain.CreateChannelRequest true "параметры канала"
+// @Success 201 {object} response.APIResponse
+// @Router /channels [post]
+func (h *ChatHandler) CreateChannel(w http.ResponseWriter, r *http.Request) {
+	userID := middleware.UserID(r)
+	var req domain.CreateChannelRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		response.WriteError(w, http.StatusBadRequest, "bad_request", "invalid json")
+		return
+	}
+	if errs := validator.ValidateStruct(&req); len(errs) > 0 {
+		response.WriteError(w, http.StatusUnprocessableEntity, "validation_error", firstErr(errs))
+		return
+	}
+	chat, err := h.svc.CreateChannel(r.Context(), userID, req)
+	if err != nil {
+		writeChatError(w, err)
+		return
+	}
+	response.WriteCreated(w, chat)
+}
+
+// SearchChannels ищет публичные каналы.
+// @Summary Поиск каналов
+// @Tags channels
+// @Produce json
+// @Security BearerAuth
+// @Param q query string true "название или username"
+// @Success 200 {object} response.APIResponse
+// @Router /channels/search [get]
+func (h *ChatHandler) SearchChannels(w http.ResponseWriter, r *http.Request) {
+	userID := middleware.UserID(r)
+	q := strings.TrimSpace(r.URL.Query().Get("q"))
+	if q == "" {
+		response.WriteError(w, http.StatusBadRequest, "bad_request", "query parameter 'q' is required")
+		return
+	}
+	chats, err := h.svc.SearchChannels(r.Context(), userID, q, 20)
+	if err != nil {
+		writeChatError(w, err)
+		return
+	}
+	response.WriteOK(w, chats)
+}
+
+// GetChannel возвращает публичную информацию о канале.
+// @Summary Получить канал
+// @Tags channels
+// @Produce json
+// @Security BearerAuth
+// @Param channel_id path string true "id или @username канала"
+// @Success 200 {object} response.APIResponse
+// @Router /channels/{channel_id} [get]
+func (h *ChatHandler) GetChannel(w http.ResponseWriter, r *http.Request) {
+	userID := middleware.UserID(r)
+	chat, err := h.svc.GetChannel(r.Context(), chi.URLParam(r, "channel_id"), userID)
+	if err != nil {
+		writeChatError(w, err)
+		return
+	}
+	response.WriteOK(w, chat)
+}
+
+// SubscribeChannel подписывает на канал.
+// @Summary Подписаться на канал
+// @Tags channels
+// @Produce json
+// @Security BearerAuth
+// @Param channel_id path string true "id или @username канала"
+// @Success 200 {object} response.APIResponse
+// @Router /channels/{channel_id}/subscribe [post]
+func (h *ChatHandler) SubscribeChannel(w http.ResponseWriter, r *http.Request) {
+	userID := middleware.UserID(r)
+	chat, err := h.svc.SubscribeChannel(r.Context(), chi.URLParam(r, "channel_id"), userID)
+	if err != nil {
+		writeChatError(w, err)
+		return
+	}
+	response.WriteOK(w, chat)
+}
+
+// UnsubscribeChannel отписывает от канала.
+// @Summary Отписаться от канала
+// @Tags channels
+// @Produce json
+// @Security BearerAuth
+// @Param channel_id path string true "id или @username канала"
+// @Success 200 {object} response.APIResponse
+// @Router /channels/{channel_id}/unsubscribe [post]
+func (h *ChatHandler) UnsubscribeChannel(w http.ResponseWriter, r *http.Request) {
+	userID := middleware.UserID(r)
+	if err := h.svc.UnsubscribeChannel(r.Context(), chi.URLParam(r, "channel_id"), userID); err != nil {
+		writeChatError(w, err)
+		return
+	}
+	response.WriteOK(w, map[string]string{"status": "unsubscribed"})
+}
+
+// SetChannelUsername меняет публичный @username канала.
+// @Summary Изменить username канала
+// @Tags channels
+// @Accept json
+// @Produce json
+// @Security BearerAuth
+// @Param channel_id path string true "id канала"
+// @Param body body domain.SetChannelUsernameRequest true "новый username"
+// @Success 200 {object} response.APIResponse
+// @Router /channels/{channel_id}/username [put]
+func (h *ChatHandler) SetChannelUsername(w http.ResponseWriter, r *http.Request) {
+	userID := middleware.UserID(r)
+	var req domain.SetChannelUsernameRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		response.WriteError(w, http.StatusBadRequest, "bad_request", "invalid json")
+		return
+	}
+	if errs := validator.ValidateStruct(&req); len(errs) > 0 {
+		response.WriteError(w, http.StatusUnprocessableEntity, "validation_error", firstErr(errs))
+		return
+	}
+	chat, err := h.svc.SetChannelUsername(r.Context(), chi.URLParam(r, "channel_id"), userID, req.Username)
+	if err != nil {
+		writeChatError(w, err)
+		return
+	}
+	response.WriteOK(w, chat)
+}
+
+// SetChannelSettings меняет настройки канала (TTL исчезающих сообщений).
+// @Summary Настройки канала
+// @Tags channels
+// @Accept json
+// @Produce json
+// @Security BearerAuth
+// @Param channel_id path string true "id канала"
+// @Param body body domain.SetChannelSettingsRequest true "настройки"
+// @Success 200 {object} response.APIResponse
+// @Router /channels/{channel_id}/settings [put]
+func (h *ChatHandler) SetChannelSettings(w http.ResponseWriter, r *http.Request) {
+	userID := middleware.UserID(r)
+	chatID := chi.URLParam(r, "channel_id")
+	var req domain.SetChannelSettingsRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		response.WriteError(w, http.StatusBadRequest, "bad_request", "invalid json")
+		return
+	}
+	ttl := 0
+	if req.DefaultTTLSeconds != nil {
+		ttl = *req.DefaultTTLSeconds
+	} else {
+		existing, err := h.svc.GetChat(r.Context(), chatID, userID)
+		if err != nil {
+			writeChatError(w, err)
+			return
+		}
+		ttl = existing.DefaultTTLSeconds
+	}
+	chat, err := h.svc.SetChannelTTL(r.Context(), chatID, userID, ttl)
+	if err != nil {
+		writeChatError(w, err)
+		return
+	}
+	response.WriteOK(w, chat)
 }
 
 func writeChatError(w http.ResponseWriter, err error) {

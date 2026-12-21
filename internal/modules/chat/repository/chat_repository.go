@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -286,6 +287,51 @@ func (r *ChatRepository) FindByInviteCode(ctx context.Context, code string) (*do
 		return nil, err
 	}
 	return &chat, nil
+}
+
+// FindByUsername возвращает публичный канал по @username (без учёта регистра).
+func (r *ChatRepository) FindByUsername(ctx context.Context, username string) (*domain.Chat, error) {
+	var chat domain.Chat
+	err := r.db.WithContext(ctx).
+		Where("type = ? AND LOWER(username) = LOWER(?)", domain.ChatTypeChannel, strings.TrimSpace(username)).
+		First(&chat).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, ErrChatNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &chat, nil
+}
+
+// SetUsername сохраняет публичный username канала.
+func (r *ChatRepository) SetUsername(ctx context.Context, chatID, username string) error {
+	return r.db.WithContext(ctx).Model(&domain.Chat{}).
+		Where("id = ?", chatID).Updates(map[string]interface{}{"username": username, "updated_at": time.Now()}).Error
+}
+
+// SetDefaultTTL сохраняет TTL исчезающих сообщений по умолчанию для чата.
+func (r *ChatRepository) SetDefaultTTL(ctx context.Context, chatID string, ttlSeconds int) error {
+	return r.db.WithContext(ctx).Model(&domain.Chat{}).
+		Where("id = ?", chatID).Updates(map[string]interface{}{"default_ttl_seconds": ttlSeconds, "updated_at": time.Now()}).Error
+}
+
+// SearchChannels ищет публичные каналы по названию или username.
+func (r *ChatRepository) SearchChannels(ctx context.Context, query string, limit int) ([]domain.Chat, error) {
+	var chats []domain.Chat
+	like := "%" + strings.ToLower(strings.TrimSpace(query)) + "%"
+	err := r.db.WithContext(ctx).
+		Where("type = ?", domain.ChatTypeChannel).
+		Where("LOWER(title) LIKE ? OR LOWER(username) LIKE ?", like, like).
+		Order("updated_at DESC").Limit(limit).Find(&chats).Error
+	return chats, err
+}
+
+// SubscriberCount возвращает число подписчиков чата/канала.
+func (r *ChatRepository) SubscriberCount(ctx context.Context, chatID string) (int64, error) {
+	var count int64
+	err := r.db.WithContext(ctx).Model(&domain.ChatParticipant{}).Where("chat_id = ?", chatID).Count(&count).Error
+	return count, err
 }
 
 // CoParticipantIDs returns ids of users sharing at least one chat with userID.

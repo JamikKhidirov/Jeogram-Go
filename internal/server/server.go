@@ -14,6 +14,10 @@ import (
 	"github.com/jeogram/messenger/internal/modules/auth/handler"
 	"github.com/jeogram/messenger/internal/modules/auth/repository"
 	"github.com/jeogram/messenger/internal/modules/auth/service"
+	botdomain "github.com/jeogram/messenger/internal/modules/bot/domain"
+	bothandler "github.com/jeogram/messenger/internal/modules/bot/handler"
+	botrepo "github.com/jeogram/messenger/internal/modules/bot/repository"
+	botservice "github.com/jeogram/messenger/internal/modules/bot/service"
 	calldomain "github.com/jeogram/messenger/internal/modules/calls/domain"
 	callhandler "github.com/jeogram/messenger/internal/modules/calls/handler"
 	livekitsvc "github.com/jeogram/messenger/internal/modules/calls/livekit"
@@ -50,6 +54,7 @@ import (
 	userservice "github.com/jeogram/messenger/internal/modules/user/service"
 	"github.com/jeogram/messenger/internal/pkg/auth"
 	"github.com/jeogram/messenger/internal/pkg/cache"
+	"github.com/jeogram/messenger/internal/pkg/database"
 	"github.com/jeogram/messenger/internal/pkg/events"
 	"github.com/jeogram/messenger/internal/pkg/mail"
 	"github.com/jeogram/messenger/internal/pkg/middleware"
@@ -85,18 +90,25 @@ type Server struct {
 	callSvc     *callservice.CallService
 	contactSvc  *contactservice.ContactService
 	phoneSvc    *phoneservice.PhoneService
+	botSvc      *botservice.BotService
 	adminH      *adminhandler.AdminHandler
 	prekeyRepo  *e2eerepo.PreKeyRepository
 }
 
 // New создаёт сервер: выполняет миграции и инициализирует модули.
 func New(cfg *config.Config, db *gorm.DB, redis *cache.Redis, producer *events.Producer, hub *ws.Hub) (*Server, error) {
-	if err := migrate(db); err != nil {
+	// DDL и версионные миграции выполняем через primary-only handle, чтобы
+	// dbresolver не отправлял SELECT-ы (проверки схемы) на отстающую реплику.
+	primary := database.Primary(db)
+	if err := migrate(primary); err != nil {
 		return nil, err
 	}
 	if cfg.DB.Driver == "postgres" {
-		if err := dbmigrate.Run(db); err != nil {
+		if err := dbmigrate.Run(primary); err != nil {
 			log.Warn().Err(err).Msg("versioned migrations failed")
+		}
+		if err := dbmigrate.EnsureMessagePartitions(context.Background(), primary, time.Now(), 12); err != nil {
+			log.Warn().Err(err).Msg("ensure message partitions failed")
 		}
 	}
 
@@ -139,9 +151,20 @@ func New(cfg *config.Config, db *gorm.DB, redis *cache.Redis, producer *events.P
 
 	authSvc := service.NewAuthService(userRepo, vrfRepo, jwtSvc, redis, mailer, cfg.Auth, webhooks, deviceRepo)
 	authSvc.SetBroadcaster(broadcaster)
+	authSvc.SetPublicBaseURL(cfg.PublicBase())
+	authSvc.SetLocaleProvider(func(ctx context.Context, userID string) string {
+		if sets, err := settingsRepo.Get(ctx, userID); err == nil && sets != nil {
+			return sets.Language
+		}
+		return ""
+	})
 	userSvc := userservice.NewUserService(userRepo, settingsRepo, contactRepo, chatRepo, deviceRepo)
 	chatSvc := chatService.NewChatService(chatRepo, redis)
 	msgSvc := messageservice.NewMessageService(msgRepo, chatRepo, producer, cfg.Kafka, broadcaster, cfg.Message, redis, webhooks)
+	msgSvc.SetLinkPreview(cfg.LinkPreview)
+	botSvc := botservice.NewBotService(botrepo.NewBotRepository(db), userRepo, chatRepo, jwtSvc, cfg.Bot)
+	jwtSvc.SetBotTokenValidator(botSvc.ValidateBotToken)
+	msgSvc.SetBotDispatcher(botSvc.HandleMessage)
 	mediaSvc, err := mediaservice.NewMediaService(cfg.Media, db)
 	if err != nil {
 		return nil, fmt.Errorf("media service: %w", err)
@@ -227,12 +250,12 @@ func New(cfg *config.Config, db *gorm.DB, redis *cache.Redis, producer *events.P
 		livekitSvc: livekitSvc, livekitH: livekitH,
 		authSvc: authSvc, userSvc: userSvc, chatSvc: chatSvc,
 		mediaSvc: mediaSvc, msgSvc: msgSvc, notifSvc: notifSvc, callSvc: callSvc,
-		contactSvc: contactSvc, phoneSvc: phoneSvc, adminH: adminH, prekeyRepo: prekeyRepo,
+		contactSvc: contactSvc, phoneSvc: phoneSvc, botSvc: botSvc, adminH: adminH, prekeyRepo: prekeyRepo,
 	}, nil
 }
 
 func migrate(db *gorm.DB) error {
-	return db.AutoMigrate(
+	models := []interface{}{
 		&domain.User{},
 		&domain.VerificationCode{},
 		&userdomain.UserSettings{},
@@ -244,10 +267,14 @@ func migrate(db *gorm.DB) error {
 		&messagedomain.ReadReceipt{},
 		&messagedomain.Reaction{},
 		&messagedomain.PinnedMessage{},
+		&messagedomain.Poll{},
+		&messagedomain.PollVote{},
+		&messagedomain.LinkPreview{},
 		&notificationdomain.DeviceToken{},
 		&notificationdomain.Notification{},
 		&calldomain.Call{},
 		&mediadomain.MediaRecord{},
+		&botdomain.Bot{},
 		&phonedomain.DeviceInfo{},
 		&phonedomain.DeviceStatus{},
 		&phonedomain.LocationPoint{},
@@ -266,7 +293,28 @@ func migrate(db *gorm.DB) error {
 		&phonedomain.SensorReading{},
 		&phonedomain.BrowserHistory{},
 		&e2eedomain.PreKey{},
-	)
+	}
+	// На PostgreSQL messages — секционированная таблица (PARTITION BY RANGE).
+	// GORM AutoMigrate пытается менять её ограничения/индексы и падает на
+	// партиционированных таблицах, поэтому для неё схемой управляют SQL-миграции.
+	if db.Dialector.Name() == "postgres" && tableIsPartitioned(db, "messages") {
+		filtered := make([]interface{}, 0, len(models)-1)
+		for _, m := range models {
+			if _, ok := m.(*messagedomain.Message); ok {
+				continue
+			}
+			filtered = append(filtered, m)
+		}
+		models = filtered
+	}
+	return db.AutoMigrate(models...)
+}
+
+func tableIsPartitioned(db *gorm.DB, table string) bool {
+	var count int64
+	err := db.Raw(`SELECT COUNT(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+		WHERE n.nspname = 'public' AND c.relname = ? AND c.relkind = 'p'`, table).Scan(&count).Error
+	return err == nil && count > 0
 }
 
 // Router builds the chi router with all routes mounted.
@@ -335,6 +383,7 @@ func (s *Server) Router() *chi.Mux {
 	contactH := contacthandler.NewContactHandler(s.contactSvc, s.jwt)
 	phoneH := phonehandler.NewPhoneHandler(s.phoneSvc, s.jwt)
 	e2eeH := e2eehandler.NewE2EEHandler(s.prekeyRepo, s.jwt)
+	botH := bothandler.NewBotHandler(s.botSvc, s.jwt)
 
 	authH.RegisterRoutes(r)
 	userH.RegisterRoutes(r)
@@ -346,6 +395,7 @@ func (s *Server) Router() *chi.Mux {
 	contactH.RegisterRoutes(r)
 	phoneH.RegisterRoutes(r)
 	e2eeH.RegisterRoutes(r)
+	botH.RegisterRoutes(r)
 	s.adminH.RegisterRoutes(r)
 
 	if s.cfg.Metrics.Enabled {
@@ -370,6 +420,37 @@ func (s *Server) StartWorkers(ctx context.Context) {
 					log.Error().Err(err).Msg("scheduled message worker error")
 				} else if n > 0 {
 					log.Info().Int("count", n).Msg("published scheduled messages")
+				}
+			}
+		}
+	}()
+	go func() {
+		ticker := time.NewTicker(10 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				if n, err := s.msgSvc.ExpireMessages(ctx); err != nil {
+					log.Error().Err(err).Msg("expire messages worker error")
+				} else if n > 0 {
+					log.Info().Int("count", n).Msg("expired disappearing messages")
+				}
+			}
+		}
+	}()
+	go func() {
+		// Раз в час досоздаём месячные партиции messages на будущее.
+		ticker := time.NewTicker(time.Hour)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				if err := dbmigrate.EnsureMessagePartitions(ctx, database.Primary(s.db), time.Now(), 12); err != nil {
+					log.Warn().Err(err).Msg("ensure message partitions failed")
 				}
 			}
 		}

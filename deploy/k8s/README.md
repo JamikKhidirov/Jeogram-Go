@@ -45,7 +45,7 @@ kubectl -n jeogram port-forward svc/jeogram-app 8080:80
 
 ## Сборка образа
 ```bash
-docker build -f deploy/Dockerfile -t jeogram/messenger:latest .
+docker build -f Dockerfile -t jeogram/messenger:latest .
 # при использовании своего реестра:
 docker tag jeogram/messenger:latest <registry>/jeogram/messenger:latest
 docker push <registry>/jeogram/messenger:latest

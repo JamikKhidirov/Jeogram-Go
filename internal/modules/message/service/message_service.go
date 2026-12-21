@@ -5,14 +5,18 @@ import (
 	"encoding/json"
 	"errors"
 	"strconv"
+	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jeogram/messenger/internal/config"
+	chatdomain "github.com/jeogram/messenger/internal/modules/chat/domain"
 	chatrepo "github.com/jeogram/messenger/internal/modules/chat/repository"
 	"github.com/jeogram/messenger/internal/modules/message/domain"
 	msgrepo "github.com/jeogram/messenger/internal/modules/message/repository"
 	"github.com/jeogram/messenger/internal/pkg/cache"
 	"github.com/jeogram/messenger/internal/pkg/events"
+	"github.com/jeogram/messenger/internal/pkg/linkpreview"
 	"github.com/jeogram/messenger/internal/pkg/realtime"
 	"github.com/jeogram/messenger/internal/pkg/webhook"
 	"github.com/jeogram/messenger/internal/pkg/ws"
@@ -35,6 +39,24 @@ type MessageService struct {
 	// directNotify вызывается, когда Kafka выключена: создаёт in-app
 	// уведомления и отправляет push без отдельного консьюмера.
 	directNotify func(context.Context, events.MessageCreatedEvent)
+	lpCfg        config.LinkPreviewConfig
+	lpFetcher    *linkpreview.Fetcher
+	botDispatch  func(context.Context, *domain.Message)
+}
+
+// SetLinkPreview включает кэшируемые OpenGraph-превью ссылок в текстовых сообщениях.
+func (s *MessageService) SetLinkPreview(cfg config.LinkPreviewConfig) {
+	s.lpCfg = cfg
+	if cfg.Enabled {
+		s.lpFetcher = linkpreview.NewFetcher(cfg)
+	} else {
+		s.lpFetcher = nil
+	}
+}
+
+// SetBotDispatcher подключает доставку сообщений в вебхуки ботов-участников чата.
+func (s *MessageService) SetBotDispatcher(fn func(context.Context, *domain.Message)) {
+	s.botDispatch = fn
 }
 
 func NewMessageService(repo *msgrepo.MessageRepository, chats *chatrepo.ChatRepository, kafka *events.Producer, topics config.KafkaConfig, hub realtime.Broadcaster, msgCfg config.MessageConfig, redis *cache.Redis, webhooks *webhook.Dispatcher) *MessageService {
@@ -88,47 +110,118 @@ func (s *MessageService) invalidateAfterChange(ctx context.Context, chatID strin
 
 // requireChatParticipant ensures the chat exists (chatrepo.ErrChatNotFound)
 // and the user is one of its participants (ErrForbidden otherwise).
-func (s *MessageService) requireChatParticipant(ctx context.Context, chatID, userID string) error {
-	if _, err := s.chats.Get(ctx, chatID); err != nil {
-		return err
+func (s *MessageService) chatForParticipant(ctx context.Context, chatID, userID string) (*chatdomain.Chat, error) {
+	chat, err := s.chats.Get(ctx, chatID)
+	if err != nil {
+		return nil, err
 	}
 	ok, err := s.chats.IsParticipant(ctx, chatID, userID)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if !ok {
-		return ErrForbidden
+		return nil, ErrForbidden
 	}
-	return nil
+	return chat, nil
+}
+
+func (s *MessageService) requireChatParticipant(ctx context.Context, chatID, userID string) error {
+	_, err := s.chatForParticipant(ctx, chatID, userID)
+	return err
 }
 
 // Send stores a message and publishes a MessageCreated event to Kafka.
 // Если указан scheduled_at в будущем, сообщение сохраняется со статусом
 // "scheduled" и публикуется фоновым воркером в назначенное время.
+// Для каналов отправлять сообщения могут только владелец и администраторы.
+// TTL (исчезающие сообщения) задаётся в req.TTLSeconds или берётся из чата.
 func (s *MessageService) Send(ctx context.Context, senderID string, req domain.SendMessageRequest) (*domain.PublicMessage, error) {
-	if err := s.requireChatParticipant(ctx, req.ChatID, senderID); err != nil {
+	chat, err := s.chatForParticipant(ctx, req.ChatID, senderID)
+	if err != nil {
 		return nil, err
 	}
-	if req.Type == string(domain.TypeText) && req.Text == "" {
+	if chat.Type == chatdomain.ChatTypeChannel {
+		admin, err := s.chats.IsAdmin(ctx, req.ChatID, senderID)
+		if err != nil {
+			return nil, err
+		}
+		if !admin {
+			return nil, ErrForbidden
+		}
+	}
+	if req.TTLSeconds < 0 {
+		return nil, errors.New("ttl_seconds must be >= 0")
+	}
+	msgType := domain.MessageType(req.Type)
+	if msgType == domain.TypeText && req.Text == "" {
 		return nil, errors.New("text is required for text messages")
 	}
-	if req.Type != string(domain.TypeText) && !isValidMessageType(domain.MessageType(req.Type)) {
+	if !isValidMessageType(msgType) {
 		return nil, errors.New("unsupported message type")
 	}
-	if req.Type != string(domain.TypeText) && req.MediaURL == "" {
+	if msgType != domain.TypeText && msgType != domain.TypePoll && req.MediaURL == "" {
 		return nil, errors.New("media_url is required for media messages")
 	}
 
+	var poll *domain.Poll
+	text := req.Text
+	if msgType == domain.TypePoll {
+		payload := req.Poll
+		if payload == nil {
+			return nil, errors.New("poll payload is required for poll messages")
+		}
+		question := strings.TrimSpace(payload.Question)
+		if question == "" {
+			question = strings.TrimSpace(req.Text)
+		}
+		if question == "" {
+			return nil, errors.New("poll question is required")
+		}
+		opts := make([]domain.PollOption, 0, len(payload.Options))
+		for _, raw := range payload.Options {
+			if v := strings.TrimSpace(raw); v != "" {
+				opts = append(opts, domain.PollOption{Text: v})
+			}
+		}
+		if len(opts) < 2 || len(opts) > 10 {
+			return nil, errors.New("poll must have between 2 and 10 options")
+		}
+		var closesAt *time.Time
+		if strings.TrimSpace(payload.ClosesAt) != "" {
+			if t, perr := time.Parse(time.RFC3339, payload.ClosesAt); perr == nil {
+				closesAt = &t
+			} else {
+				return nil, errors.New("invalid poll closes_at (RFC3339 required)")
+			}
+		}
+		text = question
+		poll = &domain.Poll{
+			ID:        uuid.NewString(),
+			ChatID:    req.ChatID,
+			CreatorID: senderID,
+			Question:  question,
+			Options:   opts,
+			Multiple:  payload.Multiple,
+			Anonymous: payload.Anonymous,
+			ClosesAt:  closesAt,
+		}
+	}
+
+	now := time.Now()
 	msg := &domain.Message{
-		ChatID:   req.ChatID,
-		SenderID: senderID,
-		Type:     domain.MessageType(req.Type),
-		Text:     req.Text,
-		MediaURL: req.MediaURL,
-		Status:   domain.StatusSent,
+		ChatID:    req.ChatID,
+		SenderID:  senderID,
+		Type:      msgType,
+		Text:      text,
+		MediaURL:  req.MediaURL,
+		Status:    domain.StatusSent,
+		CreatedAt: now,
 	}
 	if req.ReplyTo != "" {
 		msg.ReplyToID = &req.ReplyTo
+	}
+	if poll != nil {
+		msg.PollID = &poll.ID
 	}
 
 	// Отложенная публикация.
@@ -140,8 +233,34 @@ func (s *MessageService) Send(ctx context.Context, senderID string, req domain.S
 		}
 	}
 
+	// Исчезающие сообщения: TTL из запроса или из настроек чата.
+	ttl := req.TTLSeconds
+	if ttl == 0 && chat.DefaultTTLSeconds > 0 {
+		ttl = chat.DefaultTTLSeconds
+	}
+	if ttl > 0 {
+		expires := msg.CreatedAt.Add(time.Duration(ttl) * time.Second)
+		msg.TTLSeconds = ttl
+		msg.ExpiresAt = &expires
+	}
+
+	// Превью первой ссылки в тексте (ошибки сети не мешают отправке).
+	if msg.Type == domain.TypeText && s.lpFetcher != nil && s.lpCfg.Enabled {
+		if urls := linkpreview.ExtractURLs(req.Text); len(urls) > 0 {
+			if preview, perr := s.resolveLinkPreview(ctx, urls[0], false); perr == nil && preview != nil {
+				msg.PreviewURLHash = preview.URLHash
+			}
+		}
+	}
+
 	if err := s.repo.Create(ctx, msg); err != nil {
 		return nil, err
+	}
+	if poll != nil {
+		poll.MessageID = msg.ID
+		if err := s.repo.CreatePoll(ctx, poll); err != nil {
+			return nil, err
+		}
 	}
 	s.invalidateAfterChange(ctx, req.ChatID)
 	if err := s.chats.Touch(ctx, req.ChatID); err != nil {
@@ -188,6 +307,35 @@ func (s *MessageService) deliver(ctx context.Context, msg *domain.Message) {
 	if s.webhooks != nil {
 		s.webhooks.Send("message.created", event)
 	}
+	if s.botDispatch != nil {
+		s.botDispatch(ctx, msg)
+	}
+}
+
+// ExpireMessages скрывает и рассылает события для истёкших исчезающих сообщений.
+// Вызывается периодически из фонового воркера.
+func (s *MessageService) ExpireMessages(ctx context.Context) (int, error) {
+	expired, err := s.repo.ExpireMessages(ctx, time.Now())
+	if err != nil {
+		return 0, err
+	}
+	for i := range expired {
+		msg := &expired[i]
+		s.invalidateAfterChange(ctx, msg.ChatID)
+		if s.hub != nil {
+			if participants, perr := s.chats.Participants(ctx, msg.ChatID); perr == nil {
+				payload := map[string]interface{}{
+					"chat_id":         msg.ChatID,
+					"message_id":      msg.ID,
+					"deleted_for_all": true,
+					"expired":         true,
+				}
+				s.hub.SendToUsers(participants, ws.Outbound{Type: "message.expired", Payload: payload})
+				s.hub.SendToUsers(participants, ws.Outbound{Type: "message.deleted", Payload: payload})
+			}
+		}
+	}
+	return len(expired), nil
 }
 
 // PublishDueScheduled публикует все отложенные сообщения, время которых наступило.
@@ -685,6 +833,202 @@ func (s *MessageService) Typing(ctx context.Context, chatID, userID string) erro
 	return nil
 }
 
+// --- Превью ссылок ---
+
+func (s *MessageService) resolveLinkPreview(ctx context.Context, rawURL string, force bool) (*domain.LinkPreview, error) {
+	if s.lpFetcher == nil {
+		return nil, errors.New("link previews are disabled")
+	}
+	normalized := strings.TrimSpace(rawURL)
+	hash := linkpreview.HashURL(normalized)
+	cached, _ := s.repo.GetLinkPreview(ctx, hash)
+	if !force && cached != nil && (cached.ExpiresAt == nil || cached.ExpiresAt.After(time.Now())) {
+		return cached, nil
+	}
+	preview, err := s.lpFetcher.Fetch(ctx, normalized)
+	if err != nil {
+		if cached != nil {
+			return cached, nil
+		}
+		return nil, err
+	}
+	exp := time.Now().Add(24 * time.Hour)
+	rec := &domain.LinkPreview{
+		URLHash:     hash,
+		URL:         preview.URL,
+		Title:       preview.Title,
+		Description: preview.Description,
+		ImageURL:    preview.ImageURL,
+		SiteName:    preview.SiteName,
+		Type:        preview.Type,
+		FetchedAt:   time.Now(),
+		ExpiresAt:   &exp,
+	}
+	if err := s.repo.UpsertLinkPreview(ctx, rec); err != nil {
+		return nil, err
+	}
+	return rec, nil
+}
+
+// PreviewLink возвращает OpenGraph-превью ссылки (из кэша или загружает заново).
+func (s *MessageService) PreviewLink(ctx context.Context, rawURL string, force bool) (*domain.LinkPreview, error) {
+	if strings.TrimSpace(rawURL) == "" {
+		return nil, errors.New("url is required")
+	}
+	return s.resolveLinkPreview(ctx, rawURL, force)
+}
+
+// --- Опросы ---
+
+// CreatePoll создаёт сообщение-опрос в чате.
+func (s *MessageService) CreatePoll(ctx context.Context, userID string, req domain.CreatePollRequest) (*domain.PublicMessage, error) {
+	return s.Send(ctx, userID, domain.SendMessageRequest{
+		ChatID: req.ChatID,
+		Type:   string(domain.TypePoll),
+		Text:   req.Question,
+		Poll: &domain.CreatePollPayload{
+			Question:  req.Question,
+			Options:   req.Options,
+			Multiple:  req.Multiple,
+			Anonymous: req.Anonymous,
+			ClosesAt:  req.ClosesAt,
+		},
+	})
+}
+
+func pollClosed(p *domain.Poll, now time.Time) bool {
+	if p.ClosedAt != nil {
+		return true
+	}
+	return p.ClosesAt != nil && !p.ClosesAt.After(now)
+}
+
+func buildPollResult(p *domain.Poll, votes []domain.PollVote, viewerID string) *domain.PollResult {
+	res := &domain.PollResult{
+		ID:        p.ID,
+		MessageID: p.MessageID,
+		ChatID:    p.ChatID,
+		CreatorID: p.CreatorID,
+		Question:  p.Question,
+		Multiple:  p.Multiple,
+		Anonymous: p.Anonymous,
+		Closed:    pollClosed(p, time.Now()),
+		CreatedAt: p.CreatedAt.UTC().Format(time.RFC3339),
+		Options:   make([]domain.PollOptionResult, len(p.Options)),
+		VotedByMe: []int{},
+	}
+	if p.ClosesAt != nil {
+		c := p.ClosesAt.UTC().Format(time.RFC3339)
+		res.ClosesAt = &c
+	}
+	for i, opt := range p.Options {
+		res.Options[i] = domain.PollOptionResult{Index: i, Text: opt.Text}
+	}
+	for _, v := range votes {
+		if v.OptionIndex < 0 || v.OptionIndex >= len(res.Options) {
+			continue
+		}
+		res.Options[v.OptionIndex].Votes++
+		res.TotalVotes++
+		if viewerID != "" && v.UserID == viewerID {
+			res.VotedByMe = append(res.VotedByMe, v.OptionIndex)
+		}
+	}
+	return res
+}
+
+// GetPoll возвращает опрос с результатами (только участнику чата).
+func (s *MessageService) GetPoll(ctx context.Context, pollID, userID string) (*domain.PollResult, error) {
+	p, err := s.repo.GetPoll(ctx, pollID)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.requireChatParticipant(ctx, p.ChatID, userID); err != nil {
+		return nil, err
+	}
+	votes, err := s.repo.ListPollVotes(ctx, []string{p.ID})
+	if err != nil {
+		return nil, err
+	}
+	return buildPollResult(p, votes, userID), nil
+}
+
+// GetPollByMessage возвращает опрос, прикреплённый к сообщению.
+func (s *MessageService) GetPollByMessage(ctx context.Context, messageID, userID string) (*domain.PollResult, error) {
+	msg, err := s.repo.Get(ctx, messageID)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.requireChatParticipant(ctx, msg.ChatID, userID); err != nil {
+		return nil, err
+	}
+	if msg.PollID == nil || *msg.PollID == "" {
+		return nil, msgrepo.ErrMessageNotFound
+	}
+	return s.GetPoll(ctx, *msg.PollID, userID)
+}
+
+// VotePoll голосует в опросе. Для одиночного выбора предыдущий голос
+// заменяется, для множественного — вариант переключается.
+func (s *MessageService) VotePoll(ctx context.Context, pollID, userID string, optionIndex int) (*domain.PollResult, error) {
+	p, err := s.repo.GetPoll(ctx, pollID)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.requireChatParticipant(ctx, p.ChatID, userID); err != nil {
+		return nil, err
+	}
+	if pollClosed(p, time.Now()) {
+		return nil, errors.New("poll is closed")
+	}
+	if optionIndex < 0 || optionIndex >= len(p.Options) {
+		return nil, errors.New("invalid option_index")
+	}
+	existing, err := s.repo.ListPollVotes(ctx, []string{p.ID})
+	if err != nil {
+		return nil, err
+	}
+	hasVoted := false
+	for _, v := range existing {
+		if v.UserID == userID && v.OptionIndex == optionIndex {
+			hasVoted = true
+			break
+		}
+	}
+	if p.Multiple {
+		if hasVoted {
+			if err := s.repo.DeletePollVote(ctx, p.ID, userID, optionIndex); err != nil {
+				return nil, err
+			}
+		} else if err := s.repo.AddPollVote(ctx, &domain.PollVote{PollID: p.ID, UserID: userID, OptionIndex: optionIndex}); err != nil {
+			return nil, err
+		}
+	} else {
+		if err := s.repo.DeleteUserPollVotes(ctx, p.ID, userID); err != nil {
+			return nil, err
+		}
+		if !hasVoted {
+			if err := s.repo.AddPollVote(ctx, &domain.PollVote{PollID: p.ID, UserID: userID, OptionIndex: optionIndex}); err != nil {
+				return nil, err
+			}
+		}
+	}
+	s.invalidateMsgCache(ctx, p.ChatID)
+	votes, err := s.repo.ListPollVotes(ctx, []string{p.ID})
+	if err != nil {
+		return nil, err
+	}
+	if s.hub != nil {
+		if participants, perr := s.chats.Participants(ctx, p.ChatID); perr == nil {
+			s.hub.SendToUsers(participants, ws.Outbound{
+				Type:    "poll.updated",
+				Payload: buildPollResult(p, votes, ""),
+			})
+		}
+	}
+	return buildPollResult(p, votes, userID), nil
+}
+
 // --- Проекция в публичный вид ---
 
 func (s *MessageService) toPublic(ctx context.Context, m *domain.Message) (*domain.PublicMessage, error) {
@@ -711,6 +1055,23 @@ func (s *MessageService) toPublic(ctx context.Context, m *domain.Message) (*doma
 	if m.DeletedForAllAt != nil {
 		d := m.DeletedForAllAt.Format(time.RFC3339)
 		pm.DeletedForAllAt = &d
+	}
+	if m.ExpiresAt != nil {
+		e := m.ExpiresAt.Format(time.RFC3339)
+		pm.ExpiresAt = &e
+	}
+	pm.TTLSeconds = m.TTLSeconds
+	if m.PreviewURLHash != "" {
+		if preview, err := s.repo.GetLinkPreview(ctx, m.PreviewURLHash); err == nil && preview != nil {
+			pm.Preview = preview
+		}
+	}
+	if m.PollID != nil && *m.PollID != "" {
+		if p, err := s.repo.GetPoll(ctx, *m.PollID); err == nil && p != nil {
+			if votes, verr := s.repo.ListPollVotes(ctx, []string{p.ID}); verr == nil {
+				pm.Poll = buildPollResult(p, votes, "")
+			}
+		}
 	}
 
 	if m.ReplyToID != nil && *m.ReplyToID != "" {
@@ -775,6 +1136,37 @@ func (s *MessageService) toPublicBulk(ctx context.Context, msgs []domain.Message
 			}
 		}
 	}
+	previewMap := map[string]*domain.LinkPreview{}
+	for i := range msgs {
+		h := msgs[i].PreviewURLHash
+		if h == "" {
+			continue
+		}
+		if _, ok := previewMap[h]; ok {
+			continue
+		}
+		if preview, perr := s.repo.GetLinkPreview(ctx, h); perr == nil && preview != nil {
+			previewMap[h] = preview
+		}
+	}
+	pollIDs := make([]string, 0)
+	for i := range msgs {
+		if msgs[i].PollID != nil && *msgs[i].PollID != "" {
+			pollIDs = append(pollIDs, *msgs[i].PollID)
+		}
+	}
+	pollByMessage := map[string]*domain.Poll{}
+	pollVotes := map[string][]domain.PollVote{}
+	if len(pollIDs) > 0 {
+		if polls, perr := s.repo.ListPollsByMessageIDs(ctx, ids); perr == nil {
+			pollByMessage = polls
+			if votes, verr := s.repo.ListPollVotes(ctx, pollIDs); verr == nil {
+				for _, v := range votes {
+					pollVotes[v.PollID] = append(pollVotes[v.PollID], v)
+				}
+			}
+		}
+	}
 
 	out := make([]domain.PublicMessage, 0, len(msgs))
 	for i := range msgs {
@@ -802,6 +1194,17 @@ func (s *MessageService) toPublicBulk(ctx context.Context, msgs []domain.Message
 		if m.DeletedForAllAt != nil {
 			d := m.DeletedForAllAt.Format(time.RFC3339)
 			pm.DeletedForAllAt = &d
+		}
+		if m.ExpiresAt != nil {
+			e := m.ExpiresAt.Format(time.RFC3339)
+			pm.ExpiresAt = &e
+		}
+		pm.TTLSeconds = m.TTLSeconds
+		if m.PreviewURLHash != "" {
+			pm.Preview = previewMap[m.PreviewURLHash]
+		}
+		if p, ok := pollByMessage[m.ID]; ok && p != nil {
+			pm.Poll = buildPollResult(p, pollVotes[p.ID], "")
 		}
 		if m.ReplyToID != nil && *m.ReplyToID != "" {
 			if preview, ok := replyMap[*m.ReplyToID]; ok {
@@ -845,7 +1248,7 @@ func applyReadState(pm *domain.PublicMessage, senderID string) {
 func isValidMessageType(t domain.MessageType) bool {
 	switch t {
 	case domain.TypeText, domain.TypeVoice, domain.TypeImage, domain.TypeVideo,
-		domain.TypeDocument, domain.TypeGif, domain.TypeSticker:
+		domain.TypeDocument, domain.TypeGif, domain.TypeSticker, domain.TypePoll:
 		return true
 	}
 	return false

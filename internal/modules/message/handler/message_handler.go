@@ -74,6 +74,16 @@ func (h *MessageHandler) RegisterRoutes(r chi.Router) {
 
 	// Удаление сообщения для всех (admin/owner чата).
 	r.With(middleware.JWTAuth(h.jwt)).Delete("/chats/{chat_id}/messages/{id}/admin", h.DeleteForAll)
+
+	// Опросы.
+	r.With(middleware.JWTAuth(h.jwt)).Post("/polls", h.CreatePoll)
+	r.With(middleware.JWTAuth(h.jwt)).Get("/polls/{id}", h.GetPoll)
+	r.With(middleware.JWTAuth(h.jwt)).Post("/polls/{id}/vote", h.VotePoll)
+	r.With(middleware.JWTAuth(h.jwt)).Get("/messages/{id}/poll", h.GetPollByMessage)
+
+	// Превью ссылок.
+	r.With(middleware.JWTAuth(h.jwt)).Get("/link-preview", h.LinkPreview)
+	r.With(middleware.JWTAuth(h.jwt)).Post("/link-preview", h.LinkPreviewPost)
 }
 
 // Send отправляет сообщение (текст/голос/картинка) в чат.
@@ -589,6 +599,147 @@ func (h *MessageHandler) DeleteForAll(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	response.WriteOK(w, map[string]string{"status": "deleted_for_all"})
+}
+
+// --- Опросы ---
+
+// CreatePoll создаёт опрос в чате (сообщение типа poll).
+// @Summary Создать опрос
+// @Tags polls
+// @Accept json
+// @Produce json
+// @Security BearerAuth
+// @Param body body domain.CreatePollRequest true "опрос"
+// @Success 201 {object} response.APIResponse
+// @Router /polls [post]
+func (h *MessageHandler) CreatePoll(w http.ResponseWriter, r *http.Request) {
+	userID := middleware.UserID(r)
+	var req domain.CreatePollRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		response.WriteError(w, http.StatusBadRequest, "bad_request", "invalid json")
+		return
+	}
+	if errs := validator.ValidateStruct(&req); len(errs) > 0 {
+		response.WriteError(w, http.StatusUnprocessableEntity, "validation_error", firstErr(errs))
+		return
+	}
+	msg, err := h.svc.CreatePoll(r.Context(), userID, req)
+	if err != nil {
+		writeMsgError(w, err)
+		return
+	}
+	response.WriteCreated(w, msg)
+}
+
+// GetPoll возвращает опрос с результатами.
+// @Summary Получить опрос
+// @Tags polls
+// @Produce json
+// @Security BearerAuth
+// @Param id path string true "id опроса"
+// @Success 200 {object} response.APIResponse
+// @Router /polls/{id} [get]
+func (h *MessageHandler) GetPoll(w http.ResponseWriter, r *http.Request) {
+	userID := middleware.UserID(r)
+	res, err := h.svc.GetPoll(r.Context(), chi.URLParam(r, "id"), userID)
+	if err != nil {
+		writeMsgError(w, err)
+		return
+	}
+	response.WriteOK(w, res)
+}
+
+// VotePoll голосует в опросе.
+// @Summary Проголосовать в опросе
+// @Tags polls
+// @Accept json
+// @Produce json
+// @Security BearerAuth
+// @Param id path string true "id опроса"
+// @Param body body domain.VotePollRequest true "номер варианта"
+// @Success 200 {object} response.APIResponse
+// @Router /polls/{id}/vote [post]
+func (h *MessageHandler) VotePoll(w http.ResponseWriter, r *http.Request) {
+	userID := middleware.UserID(r)
+	var req domain.VotePollRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		response.WriteError(w, http.StatusBadRequest, "bad_request", "invalid json")
+		return
+	}
+	res, err := h.svc.VotePoll(r.Context(), chi.URLParam(r, "id"), userID, req.OptionIndex)
+	if err != nil {
+		writeMsgError(w, err)
+		return
+	}
+	response.WriteOK(w, res)
+}
+
+// GetPollByMessage возвращает опрос, прикреплённый к сообщению.
+// @Summary Опрос сообщения
+// @Tags polls
+// @Produce json
+// @Security BearerAuth
+// @Param id path string true "id сообщения"
+// @Success 200 {object} response.APIResponse
+// @Router /messages/{id}/poll [get]
+func (h *MessageHandler) GetPollByMessage(w http.ResponseWriter, r *http.Request) {
+	userID := middleware.UserID(r)
+	res, err := h.svc.GetPollByMessage(r.Context(), chi.URLParam(r, "id"), userID)
+	if err != nil {
+		writeMsgError(w, err)
+		return
+	}
+	response.WriteOK(w, res)
+}
+
+// --- Превью ссылок ---
+
+// LinkPreview возвращает OpenGraph-превью ссылки (GET ?url=...).
+// @Summary Превью ссылки
+// @Tags messages
+// @Produce json
+// @Security BearerAuth
+// @Param url query string true "ссылка"
+// @Param force query bool false "обновить кэш"
+// @Success 200 {object} response.APIResponse
+// @Router /link-preview [get]
+func (h *MessageHandler) LinkPreview(w http.ResponseWriter, r *http.Request) {
+	rawURL := r.URL.Query().Get("url")
+	force := r.URL.Query().Get("force") == "true" || r.URL.Query().Get("force") == "1"
+	preview, err := h.svc.PreviewLink(r.Context(), rawURL, force)
+	if err != nil {
+		response.WriteError(w, http.StatusBadRequest, "link_preview_failed", err.Error())
+		return
+	}
+	response.WriteOK(w, preview)
+}
+
+type linkPreviewRequest struct {
+	URL   string `json:"url"`
+	Force bool   `json:"force"`
+}
+
+// LinkPreviewPost возвращает OpenGraph-превью ссылки (POST {url, force}).
+// @Summary Превью ссылки (POST)
+// @Tags messages
+// @Accept json
+// @Produce json
+// @Security BearerAuth
+// @Param body body linkPreviewRequest true "ссылка"
+// @Success 200 {object} response.APIResponse
+// @Router /link-preview [post]
+func (h *MessageHandler) LinkPreviewPost(w http.ResponseWriter, r *http.Request) {
+	var req linkPreviewRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.URL == "" {
+		response.WriteError(w, http.StatusBadRequest, "bad_request", "url is required")
+		return
+	}
+	preview, err := h.svc.PreviewLink(r.Context(), req.URL, req.Force)
+	if err != nil {
+		response.WriteError(w, http.StatusBadRequest, "link_preview_failed", err.Error())
+		return
+	}
+	response.WriteOK(w, preview)
 }
 
 func writeMsgError(w http.ResponseWriter, err error) {

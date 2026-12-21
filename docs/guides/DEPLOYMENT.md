@@ -117,12 +117,46 @@ docker exec -i jeogram-postgres psql -U jeogram -d jeogram < dump.sql
 
 ---
 
+## 5.1. Production-функции, миграция 000006 и MinIO
+
+При старте приложения применяются версионные миграции из
+`internal/pkg/migrate/migrations`. Миграция `000006_production_features.sql`
+добавляет:
+
+- партиционирование `messages` по месяцам (`messages_YYYYMM` + `messages_default`),
+  функцию `ensure_message_partition(date)` и GIN-индекс по `search_vector`;
+- таблицы `polls`, `poll_votes`, `link_previews`, `bots` и колонки TTL
+  (`ttl_seconds`, `expires_at`), `preview_url_hash`, `poll_id`, `chats.username`,
+  `chats.default_ttl_seconds`, `verification_codes.token`.
+
+Миграция идемпотентна; `AutoMigrate` не трогает уже партиционированную таблицу
+`messages`. Полное описание функций и проверок — в [PRODUCTION.md](PRODUCTION.md).
+
+**S3/MinIO (опционально).** В обоих compose-файлах сервис `minio` вынесен в
+профиль `s3` и использует образ `pgsty/minio:latest` (официальный `minio/minio`
+больше не публикуется в Docker Hub). Запуск вместе со стеком:
+
+```bash
+docker compose --env-file .env -f deploy/docker-compose.lite.yml --profile s3 up -d
+```
+
+В `.env` включите `MEDIA_S3_ENABLED=true`, `MEDIA_S3_ENDPOINT=minio:9000`,
+`MEDIA_S3_ACCESS_KEY`, `MEDIA_S3_SECRET_KEY`, `MEDIA_S3_BUCKET`. Порты MinIO:
+`9000` (S3 API) и `9001` (консоль) — при необходимости откройте их в брандмауэре.
+Без профиля `s3` медиа хранится локально в volume `uploads-data`.
+
+**Read-реплики PostgreSQL.** Укажите `POSTGRES_REPLICAS=host1:5432,host2:5432` —
+чтения распределяются через `dbresolver`, миграции и запись идут только на primary.
+Недоступные реплики пропускаются при старте.
+
+---
+
 ## 6. CI/CD
 
 Автоматическая сборка, тесты и сборка образа описаны в
 [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml) (GitHub Actions):
 `lint` (go vet) → `test` (`go test ./...`) → `build` (`go build ./...`) →
-`docker-build` (сборка образа по `deploy/Dockerfile`). См. раздел ниже и сам файл.
+`docker-build` (сборка образа по `Dockerfile`). См. раздел ниже и сам файл.
 
 Локально те же шаги:
 ```bash
@@ -137,11 +171,12 @@ make docker-up   # docker compose --env-file .env -f deploy/docker-compose.yml u
 
 ## 7. Каталог эндпоинтов (кратко)
 
-Полный список (**147 путей / 203 HTTP-операции**) с параметрами — в
+Полный список (**163 пути / 223 HTTP-операции**) с параметрами — в
 [ENDPOINTS.md](ENDPOINTS.md), [Swagger UI](http://localhost:8080/swagger/index.html)
 и [docs/api/README.md](../api/README.md). Группы: **Auth, User, Contacts, Chats,
-Messages, Media, Notifications, E2EE, Calls (WebRTC + LiveKit), Realtime (WebSocket +
-Socket.IO), Phone, Admin**, плюс исходящие Webhooks.
+Messages, Channels, Polls, Link preview, Bots, Media, Notifications, E2EE,
+Calls (WebRTC + LiveKit), Realtime (WebSocket + Socket.IO), Phone, Admin**,
+плюс исходящие Webhooks.
 
 Все защищённые эндпоинты требуют `Authorization: Bearer <access_token>`.
 Ошибки — в едином конверте `{"success":false,"error":{"code":"not_found|forbidden|...","message":"..."}}`

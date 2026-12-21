@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	authrepo "github.com/jeogram/messenger/internal/modules/auth/repository"
 	"github.com/jeogram/messenger/internal/modules/chat/domain"
 	"github.com/jeogram/messenger/internal/modules/chat/repository"
@@ -271,7 +272,7 @@ func (s *ChatService) UpdateChatDetails(ctx context.Context, chatID, requester s
 // requireCanManageChat checks group admin rights, falling back to plain
 // membership for private chats (used for chat avatar operations).
 func (s *ChatService) requireCanManageChat(ctx context.Context, chat *domain.Chat, requester string) error {
-	if chat.Type == domain.ChatTypeGroup {
+	if chat.Type == domain.ChatTypeGroup || chat.Type == domain.ChatTypeChannel {
 		admin, err := s.repo.IsAdmin(ctx, chat.ID, requester)
 		if err != nil {
 			return err
@@ -822,6 +823,233 @@ func (s *ChatService) Participants(ctx context.Context, chatID, requester string
 	return s.repo.Participants(ctx, chatID)
 }
 
+// --- Каналы ---
+
+func normalizeChannelUsername(raw string) (string, error) {
+	u := strings.ToLower(strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(raw), "@")))
+	if u == "" {
+		return "", nil
+	}
+	if len(u) < 4 || len(u) > 32 {
+		return "", errors.New("username must be 4-32 characters")
+	}
+	for _, r := range u {
+		if (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != '_' {
+			return "", errors.New("username may contain only a-z, 0-9 and _")
+		}
+	}
+	return u, nil
+}
+
+func (s *ChatService) ensureUsernameFree(ctx context.Context, username, chatID string) error {
+	if username == "" {
+		return nil
+	}
+	existing, err := s.repo.FindByUsername(ctx, username)
+	if err == nil && existing != nil && existing.ID != chatID {
+		return errors.New("username is already taken")
+	}
+	if err != nil && !errors.Is(err, repository.ErrChatNotFound) {
+		return err
+	}
+	return nil
+}
+
+// CreateChannel создаёт публичный канал; создатель становится владельцем.
+func (s *ChatService) CreateChannel(ctx context.Context, creator string, req domain.CreateChannelRequest) (*domain.PublicChat, error) {
+	title := strings.TrimSpace(req.Title)
+	if title == "" {
+		return nil, errors.New("title is required")
+	}
+	if req.DefaultTTLSeconds < 0 {
+		return nil, errors.New("default_ttl_seconds must be >= 0")
+	}
+	username, err := normalizeChannelUsername(req.Username)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.ensureUsernameFree(ctx, username, ""); err != nil {
+		return nil, err
+	}
+	now := time.Now()
+	chat := &domain.Chat{
+		Type:              domain.ChatTypeChannel,
+		Title:             title,
+		Description:       req.Description,
+		Username:          username,
+		InviteCode:        generateInviteCode(),
+		DefaultTTLSeconds: req.DefaultTTLSeconds,
+		Encryption:        domain.EncNone,
+		CreatedAt:         now,
+		UpdatedAt:         now,
+	}
+	if err := s.repo.Create(ctx, chat, []string{creator}); err != nil {
+		return nil, err
+	}
+	if err := s.repo.SetRole(ctx, chat.ID, creator, domain.RoleOwner); err != nil {
+		return nil, err
+	}
+	s.invalidateChatListFor(ctx, chat.ID, creator)
+	s.broadcastChatSnapshot(ctx, chat.ID, []string{creator}, "chat.created", map[string]interface{}{"created_by": creator})
+	return s.toPublicFor(ctx, chat, creator)
+}
+
+// resolveChannel находит канал по UUID или @username.
+func (s *ChatService) resolveChannel(ctx context.Context, idOrUsername string) (*domain.Chat, error) {
+	ref := strings.TrimSpace(idOrUsername)
+	if ref == "" {
+		return nil, repository.ErrChatNotFound
+	}
+	// На PostgreSQL колонка id имеет тип uuid, поэтому запрос с "@username"
+	// без предварительной проверки формата UUID завершился бы ошибкой SQL.
+	if _, err := uuid.Parse(ref); err == nil {
+		chat, err := s.repo.Get(ctx, ref)
+		if err == nil {
+			return chat, nil
+		}
+		if !errors.Is(err, repository.ErrChatNotFound) {
+			return nil, err
+		}
+	}
+	username := strings.TrimPrefix(ref, "@")
+	if username == "" || strings.HasPrefix(username, "@") {
+		return nil, repository.ErrChatNotFound
+	}
+	chat, err := s.repo.FindByUsername(ctx, username)
+	if err != nil {
+		return nil, err
+	}
+	if chat.Type != domain.ChatTypeChannel {
+		return nil, repository.ErrChatNotFound
+	}
+	return chat, nil
+}
+
+// GetChannel возвращает публичную информацию о канале (по id или username).
+func (s *ChatService) GetChannel(ctx context.Context, idOrUsername, viewerID string) (*domain.PublicChat, error) {
+	chat, err := s.resolveChannel(ctx, idOrUsername)
+	if err != nil {
+		return nil, err
+	}
+	if chat.Type != domain.ChatTypeChannel {
+		return nil, repository.ErrChatNotFound
+	}
+	return s.toPublicFor(ctx, chat, viewerID)
+}
+
+// SearchChannels ищет публичные каналы по названию или username.
+func (s *ChatService) SearchChannels(ctx context.Context, viewerID, query string, limit int) ([]domain.PublicChat, error) {
+	if limit <= 0 || limit > 50 {
+		limit = 20
+	}
+	chats, err := s.repo.SearchChannels(ctx, query, limit)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]domain.PublicChat, 0, len(chats))
+	for i := range chats {
+		p, err := s.toPublicFor(ctx, &chats[i], viewerID)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *p)
+	}
+	return out, nil
+}
+
+// SubscribeChannel подписывает пользователя на канал.
+func (s *ChatService) SubscribeChannel(ctx context.Context, idOrUsername, userID string) (*domain.PublicChat, error) {
+	chat, err := s.resolveChannel(ctx, idOrUsername)
+	if err != nil {
+		return nil, err
+	}
+	if chat.Type != domain.ChatTypeChannel {
+		return nil, repository.ErrChatNotFound
+	}
+	if ok, err := s.repo.IsParticipant(ctx, chat.ID, userID); err != nil {
+		return nil, err
+	} else if !ok {
+		if err := s.repo.AddParticipant(ctx, chat.ID, userID); err != nil {
+			return nil, err
+		}
+		s.invalidateChatListFor(ctx, chat.ID, userID)
+		if s.broadcaster != nil {
+			if pub, perr := s.toPublicFor(ctx, chat, ""); perr == nil {
+				s.broadcaster.SendToUsers([]string{userID}, ws.Outbound{
+					Type:    "chat.created",
+					Payload: map[string]interface{}{"chat_id": chat.ID, "chat": pub},
+				})
+			}
+		}
+	}
+	return s.toPublicFor(ctx, chat, userID)
+}
+
+// UnsubscribeChannel отписывает пользователя от канала (владелец не может отписаться).
+func (s *ChatService) UnsubscribeChannel(ctx context.Context, idOrUsername, userID string) error {
+	chat, err := s.resolveChannel(ctx, idOrUsername)
+	if err != nil {
+		return err
+	}
+	if chat.Type != domain.ChatTypeChannel {
+		return repository.ErrChatNotFound
+	}
+	if ok, err := s.repo.IsOwner(ctx, chat.ID, userID); err == nil && ok {
+		return errors.New("channel owner cannot unsubscribe")
+	}
+	return s.LeaveChat(ctx, userID, chat.ID)
+}
+
+// SetChannelUsername задаёт или меняет публичный @username канала.
+func (s *ChatService) SetChannelUsername(ctx context.Context, chatID, requester, username string) (*domain.PublicChat, error) {
+	chat, err := s.repo.Get(ctx, chatID)
+	if err != nil {
+		return nil, err
+	}
+	if chat.Type != domain.ChatTypeChannel {
+		return nil, errors.New("chat is not a channel")
+	}
+	if err := s.requireCanManageChat(ctx, chat, requester); err != nil {
+		return nil, err
+	}
+	normalized, err := normalizeChannelUsername(username)
+	if err != nil {
+		return nil, err
+	}
+	if normalized == "" {
+		return nil, errors.New("username is required")
+	}
+	if err := s.ensureUsernameFree(ctx, normalized, chat.ID); err != nil {
+		return nil, err
+	}
+	if err := s.repo.SetUsername(ctx, chat.ID, normalized); err != nil {
+		return nil, err
+	}
+	chat.Username = normalized
+	s.invalidateChatList(ctx, chat.ID)
+	return s.toPublicFor(ctx, chat, requester)
+}
+
+// SetChannelTTL задаёт TTL исчезающих сообщений по умолчанию для чата/канала.
+func (s *ChatService) SetChannelTTL(ctx context.Context, chatID, requester string, ttlSeconds int) (*domain.PublicChat, error) {
+	if ttlSeconds < 0 {
+		return nil, errors.New("default_ttl_seconds must be >= 0")
+	}
+	chat, err := s.repo.Get(ctx, chatID)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.requireCanManageChat(ctx, chat, requester); err != nil {
+		return nil, err
+	}
+	if err := s.repo.SetDefaultTTL(ctx, chat.ID, ttlSeconds); err != nil {
+		return nil, err
+	}
+	chat.DefaultTTLSeconds = ttlSeconds
+	s.invalidateChatList(ctx, chat.ID)
+	return s.toPublicFor(ctx, chat, requester)
+}
+
 // toPublic converts a chat to its public projection without a viewer
 // (per-user flags/counters are zeroed).
 func (s *ChatService) toPublic(ctx context.Context, chat *domain.Chat) (*domain.PublicChat, error) {
@@ -840,15 +1068,22 @@ func (s *ChatService) toPublicFor(ctx context.Context, chat *domain.Chat, viewer
 		encryption = domain.EncNone
 	}
 	pub := &domain.PublicChat{
-		ID:           chat.ID,
-		Type:         chat.Type,
-		Title:        chat.Title,
-		AvatarURL:    chat.AvatarURL,
-		Description:  chat.Description,
-		InviteCode:   chat.InviteCode,
-		Encryption:   encryption,
-		Participants: parts,
-		CreatedAt:    chat.CreatedAt.UTC().Format(time.RFC3339),
+		ID:                chat.ID,
+		Type:              chat.Type,
+		Title:             chat.Title,
+		AvatarURL:         chat.AvatarURL,
+		Description:       chat.Description,
+		InviteCode:        chat.InviteCode,
+		Username:          chat.Username,
+		DefaultTTLSeconds: chat.DefaultTTLSeconds,
+		Encryption:        encryption,
+		Participants:      parts,
+		CreatedAt:         chat.CreatedAt.UTC().Format(time.RFC3339),
+	}
+	if chat.Type == domain.ChatTypeChannel {
+		if n, err := s.repo.SubscriberCount(ctx, chat.ID); err == nil {
+			pub.Subscribers = n
+		}
 	}
 	if detailed, err := s.repo.ParticipantsDetailed(ctx, chat.ID); err == nil && len(detailed) > 0 {
 		pub.Members = s.buildMembers(ctx, detailed)

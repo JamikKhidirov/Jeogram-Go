@@ -11,9 +11,10 @@ import (
 
 // Claims is the JWT payload carried in access tokens.
 type Claims struct {
-	UserID string `json:"uid"`
-	Email  string `json:"email"`
-	Scope  string `json:"scope,omitempty"`
+	UserID       string `json:"uid"`
+	Email        string `json:"email"`
+	Scope        string `json:"scope,omitempty"`
+	TokenVersion int    `json:"tv,omitempty"`
 	jwt.RegisteredClaims
 }
 
@@ -25,10 +26,16 @@ type TokenPair struct {
 
 // JWT issues and verifies tokens.
 type JWT struct {
-	cfg config.JWTConfig
+	cfg          config.JWTConfig
+	botValidator func(userID string, version int) error
 }
 
 func NewJWT(cfg config.JWTConfig) *JWT { return &JWT{cfg: cfg} }
+
+// SetBotTokenValidator задаёт проверку активности бота и версии его токена.
+func (j *JWT) SetBotTokenValidator(fn func(userID string, version int) error) {
+	j.botValidator = fn
+}
 
 // GeneratePair creates a new access/refresh token pair for a user.
 func (j *JWT) GeneratePair(userID, email string) (TokenPair, error) {
@@ -67,8 +74,58 @@ func (j *JWT) GeneratePair(userID, email string) (TokenPair, error) {
 }
 
 // ParseAccess validates an access token and returns its claims.
+// Допускаются обычные токены (scope пустой) и токены ботов (scope="bot");
+// challenge-токены 2FA не могут использоваться как access.
 func (j *JWT) ParseAccess(tokenStr string) (*Claims, error) {
-	return parse(tokenStr, j.cfg.AccessSecret)
+	c, err := parse(tokenStr, j.cfg.AccessSecret)
+	if err != nil {
+		return nil, err
+	}
+	if c.Scope != "" && c.Scope != "bot" {
+		return nil, errors.New("invalid token scope")
+	}
+	if c.Scope == "bot" {
+		if j.botValidator == nil {
+			return nil, errors.New("bot tokens are not enabled")
+		}
+		if err := j.botValidator(c.UserID, c.TokenVersion); err != nil {
+			return nil, err
+		}
+	}
+	return c, nil
+}
+
+// GenerateBotToken выпускает access-токен бота с ограниченным scope="bot".
+func (j *JWT) GenerateBotToken(userID, email string, version int, ttl time.Duration) (string, error) {
+	if ttl <= 0 {
+		ttl = 365 * 24 * time.Hour
+	}
+	now := time.Now()
+	claims := Claims{
+		UserID:       userID,
+		Email:        email,
+		Scope:        "bot",
+		TokenVersion: version,
+		RegisteredClaims: jwt.RegisteredClaims{
+			Issuer:    j.cfg.Issuer,
+			IssuedAt:  jwt.NewNumericDate(now),
+			ExpiresAt: jwt.NewNumericDate(now.Add(ttl)),
+		},
+	}
+	tok := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
+	return tok.SignedString([]byte(j.cfg.AccessSecret))
+}
+
+// ParseBotToken проверяет, что access-токен является токеном бота.
+func (j *JWT) ParseBotToken(tokenStr string) (*Claims, error) {
+	c, err := j.ParseAccess(tokenStr)
+	if err != nil {
+		return nil, err
+	}
+	if c.Scope != "bot" {
+		return nil, errors.New("not a bot token")
+	}
+	return c, nil
 }
 
 // Generate2FA выпускает короткоживущий challenge-токен для подтверждения 2FA.
@@ -103,7 +160,14 @@ func (j *JWT) Parse2FA(tokenStr string) (*Claims, error) {
 
 // ParseRefresh validates a refresh token and returns its claims.
 func (j *JWT) ParseRefresh(tokenStr string) (*Claims, error) {
-	return parse(tokenStr, j.cfg.RefreshSecret)
+	c, err := parse(tokenStr, j.cfg.RefreshSecret)
+	if err != nil {
+		return nil, err
+	}
+	if c.Scope != "" {
+		return nil, errors.New("invalid refresh token scope")
+	}
+	return c, nil
 }
 
 func parse(tokenStr, secret string) (*Claims, error) {

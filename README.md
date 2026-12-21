@@ -34,8 +34,8 @@
   с интеграцией LiveKit для аудио/видео звонков + предустановленной
   архитектурой, чтобы быстро разрабатывать собственных ботов и чат-ботов
 
-- **Включает:** готовый продакшн, PostgreSQL/PostgreSQL, RabbitMQ, 
-  Redis, Elasticsearch, Prometheus+Grafana, Docker+Kubernetes
+- **Включает:** готовый продакшн, PostgreSQL (партиционирование, FTS, read-реплики),
+  Redis, Kafka, LiveKit, Prometheus+Grafana, Docker+Kubernetes, S3/MinIO
 
 - **Полностью готов к продакшну:** архитектура, документация, тесты
 
@@ -78,11 +78,11 @@ Cmd (entry)
 
 ```
 Jeogram-Go/
+├── Dockerfile                    # сборка образа (используется compose/CI/k8s)
 ├── main.go / go.mod / go.sum     # точка входа и Go-модуль
 ├── internal/                     # код приложения (config, pkg, modules, server)
-├── deploy/                       # Docker и инфраструктура
-│   ├── Dockerfile
-│   ├── docker-compose.yml        # полный стек (+ профили infra / ssl / tunnel)
+├── deploy/                       # Docker Compose и инфраструктура
+│   ├── docker-compose.yml        # полный стек (+ профили infra / ssl / tunnel / s3)
 │   ├── docker-compose.lite.yml   # лёгкий стек (PostgreSQL + Redis + LiveKit + app)
 │   ├── prometheus.yml
 │   ├── traefik.yml
@@ -112,7 +112,8 @@ Jeogram-Go/
 - **Чаты**: приватные (1-на-1, дедупликация) и групповые; `PublicChat` с участниками, последним сообщением и `unread_count`; `archived=true|false`; персональные закрепление/архив/ mute
 - **Групповые чаты и права**: роли `owner` / `admin` / `member`; описание, код приглашения (`GET /chats/{id}/invite`, `POST /chats/join`), список участников с профилями, назначение/понижение админов, удаление участников, передача владельца и автоматическая передача при выходе owner, аватар чата (загрузка/удаление), WebSocket-события `chat.*`
 - **Сообщения**: текст, голосовые, изображения, видео, документы, GIF и стикеры; редактирование, удаление у себя и «для всех» (`message.deleted`, `message.deleted_for_all`), ответы, пересылка, реакции (`message.reaction`, `GET /messages/{id}/reactions`), закрепы, поиск, индикатор печати, сохранённые read receipts (`read_by`, `status: "read"`, `POST /chats/{id}/read` idempotent), счётчик непрочитанных, отложенная отправка, необязательный поиск GIF (Tenor, `TENOR_API_KEY`)
-- **Медиа**: загрузка `image|voice|video|document|avatar|gif|sticker` с валидацией типа/размера, UUID-имена файлов, абсолютные URL с `PUBLIC_BASE_URL`
+- **Production-функции**: исчезающие сообщения (`ttl_seconds`, `expires_at`, `default_ttl_seconds`, воркер удаления), опросы (`/polls`, голосование, `poll.updated`), превью ссылок OpenGraph с SSRF-защитой и кэшем, полнотекстовый поиск PostgreSQL (`search_vector` + GIN), партиционирование `messages` по месяцам, read-реплики (`POSTGRES_REPLICAS`), каналы (`/channels`, `@username`, подписки), боты (`/bots`, токены `scope=bot`, HMAC webhook-и)
+- **Медиа**: загрузка `image|voice|video|document|avatar|gif|sticker` с валидацией типа/размера, UUID-имена файлов, абсолютные URL с `PUBLIC_BASE_URL`; для изображений — удаление EXIF, сжатие/уменьшение, миниатюры (`thumbnail_url`, `width`, `height`), локальное хранение или S3/MinIO (профиль `s3`)
 - **Уведомления**: Kafka-консьюмер, который при новом сообщении
   - сохраняет in-app уведомление,
   - отправляет **push** (iOS/APNs и Android/FCM) в зависимости от платформы устройства,
@@ -235,6 +236,7 @@ docker compose --env-file .env -f deploy/docker-compose.yml up -d --build
 - API / Swagger — `http://192.168.1.50:8080/swagger/index.html`
 - WebSocket — `ws://192.168.1.50:8080/ws?token=<access_token>`
 - LiveKit — `ws://192.168.1.50:7880`
+- MinIO (опционально, профиль `s3`) — API `http://192.168.1.50:9000`, консоль `http://192.168.1.50:9001`
 
 Если устройства не подключаются, разрешите порты в брандмауэре Windows
 (PowerShell от администратора):
@@ -299,6 +301,7 @@ HTTP_PORT=8080 go run .
 - **Postman коллекция** → [Jeogram API.postman_collection.json](postman/Jeogram%20API.postman_collection.json)
 - **Полная документация** → [docs/api/README.md](docs/api/README.md)
 - **Отправка кодов на email (Gmail SMTP)** → [EMAIL.md](docs/guides/EMAIL.md)
+- **Production-функции (TTL, опросы, каналы, боты, S3, FTS, партиции, реплики)** → [PRODUCTION.md](docs/guides/PRODUCTION.md)
 - **Каталог всех эндпоинтов** → [ENDPOINTS.md](docs/guides/ENDPOINTS.md)
 - **WebSocket события** → [WEBSOCKET.md](docs/guides/WEBSOCKET.md) · [SOCKETIO.md](docs/guides/SOCKETIO.md)
 - **Один постоянный адрес сервиса** → [NETWORKING.md](docs/guides/NETWORKING.md)

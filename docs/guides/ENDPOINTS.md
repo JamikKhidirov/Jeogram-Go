@@ -3,12 +3,13 @@
 </p>
 # Каталог эндпоинтов Jeogram Messenger
 
-Актуальный каталог: **147 путей / 203 HTTP-операций** (+ WebSocket-маршруты и исходящие webhook-события).
+Актуальный каталог: **163 пути / 223 HTTP-операции** (+ WebSocket-маршруты и исходящие webhook-события).
 Источник истины — [Swagger](../swagger.json) (`/swagger/index.html`) и [docs/api/README.md](../api/README.md).
+Production-функции (TTL, опросы, каналы, боты, S3, FTS, партиции, реплики) описаны в [PRODUCTION.md](PRODUCTION.md).
 
 Все HTTP-эндпоинты, кроме публичных (`/health`, `/ready`, `/metrics`, `/swagger/*`, `/auth/register`,
 `/auth/login`, `/auth/refresh`, `/auth/forgot-password`, `/auth/reset-password`, `/auth/request-otp`,
-`/auth/verify-otp`, `/auth/2fa/verify`), требуют заголовок
+`/auth/verify-otp`, `/auth/2fa/verify`, `/auth/verify-email/confirm`), требуют заголовок
 `Authorization: Bearer <access_token>`.
 
 ## Формат ошибок
@@ -49,7 +50,7 @@
 Полный список событий и payload: [WEBSOCKET.md](WEBSOCKET.md) (разделы 3–7). Socket.IO:
 [SOCKETIO.md](SOCKETIO.md).
 
-## auth — Аутентификация и доступ (21)
+## auth — Аутентификация и доступ (22)
 
 | Метод | Путь | Описание |
 |--------|------|----------|
@@ -72,6 +73,7 @@
 | POST | `/auth/resend-verification` | Повторная отправка кода подтверждения email |
 | POST | `/auth/reset-password` | Сброс пароля по коду |
 | GET | `/auth/sessions` | История входов |
+| GET | `/auth/verify-email/confirm` | Подтвердить email по ссылке из письма (HTML-страница) |
 | POST | `/auth/verify-email` | Подтверждение email кодом |
 | POST | `/auth/verify-otp` | Вход по телефону и OTP-коду |
 
@@ -170,6 +172,45 @@
 | POST | `/messages/{id}/reactions` | Реакция на сообщение |
 | DELETE | `/messages/{id}/reactions` | Убрать реакцию |
 | POST | `/messages/{id}/read` | Отметить сообщение прочитанным |
+
+## channels — Каналы (7)
+
+| Метод | Путь | Описание |
+|--------|------|----------|
+| POST | `/channels` | Создать канал (создатель — владелец) |
+| GET | `/channels/search` | Поиск публичных каналов по названию/username |
+| GET | `/channels/{channel_id}` | Информация о канале (UUID или `@username`) |
+| PUT | `/channels/{channel_id}/settings` | Настройки канала (`default_ttl_seconds`) |
+| POST | `/channels/{channel_id}/subscribe` | Подписаться на канал |
+| POST | `/channels/{channel_id}/unsubscribe` | Отписаться от канала (владелец не может) |
+| PUT | `/channels/{channel_id}/username` | Задать/сменить username канала |
+
+## polls — Опросы (4)
+
+| Метод | Путь | Описание |
+|--------|------|----------|
+| POST | `/polls` | Создать опрос и сообщение типа `poll` |
+| GET | `/polls/{id}` | Получить опрос и результаты |
+| POST | `/polls/{id}/vote` | Проголосовать (`option_index`) |
+| GET | `/messages/{id}/poll` | Получить опрос по id сообщения |
+
+## link-preview — Превью ссылок (2)
+
+| Метод | Путь | Описание |
+|--------|------|----------|
+| GET | `/link-preview?url=...&force=...` | Получить OpenGraph-превью ссылки |
+| POST | `/link-preview` | Получить превью ссылки (POST, тело `{"url","force"}`) |
+
+## bots — Боты (6)
+
+| Метод | Путь | Описание |
+|--------|------|----------|
+| GET | `/bots` | Список ботов владельца |
+| POST | `/bots` | Создать бота, вернуть токен |
+| GET | `/bots/{id}` | Получить бота |
+| PUT | `/bots/{id}` | Обновить бота |
+| DELETE | `/bots/{id}` | Удалить бота |
+| POST | `/bots/{id}/rotate-token` | Перевыпустить токен бота (алиас `/bots/{id}/token/rotate`) |
 
 ## media — Медиа (7)
 
@@ -323,5 +364,13 @@
 | `user.registered` | Регистрация пользователя | `{user_id, email, phone}` |
 | `message.created` | Отправка сообщения | `{chat_id, message_id, sender_id, type}` |
 | `call.started` | Начат звонок | `{call_id, chat_id, initiator_id, mode}` |
+
+### Webhook-и ботов
+
+Отдельно от системных webhook-ов (`WEBHOOK_URLS`) каждый активный бот получает
+POST на свой `webhook_url` при создании сообщения в чате с его участием:
+`X-Jeogram-Event: message.created`, `X-Jeogram-Bot: <bot_id>`,
+`X-Jeogram-Signature: sha256=<HMAC-SHA256 от тела с секретом бота>`. Подробнее —
+[PRODUCTION.md](PRODUCTION.md).
 
 Подробнее: [docs/api/webhooks.md](../api/webhooks.md).

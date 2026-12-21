@@ -26,8 +26,12 @@ func NewMessageRepository(db *gorm.DB) *MessageRepository {
 }
 
 func (r *MessageRepository) Create(ctx context.Context, m *domain.Message) error {
-	m.ID = uuid.NewString()
-	m.CreatedAt = time.Now()
+	if m.ID == "" {
+		m.ID = uuid.NewString()
+	}
+	if m.CreatedAt.IsZero() {
+		m.CreatedAt = time.Now()
+	}
 	return r.db.WithContext(ctx).Create(m).Error
 }
 
@@ -40,13 +44,17 @@ func (r *MessageRepository) Get(ctx context.Context, id string) (*domain.Message
 	if err != nil {
 		return nil, err
 	}
+	if m.ExpiresAt != nil && !m.ExpiresAt.After(time.Now()) {
+		return nil, ErrMessageNotFound
+	}
 	return &m, nil
 }
 
 func (r *MessageRepository) List(ctx context.Context, chatID string, limit, offset int) ([]domain.Message, error) {
 	var msgs []domain.Message
+	now := time.Now()
 	err := r.db.WithContext(ctx).
-		Where("chat_id = ? AND deleted_at IS NULL", chatID).
+		Where("chat_id = ? AND deleted_at IS NULL AND (expires_at IS NULL OR expires_at > ?)", chatID, now).
 		Order("created_at DESC").
 		Limit(limit).Offset(offset).
 		Find(&msgs).Error
@@ -230,21 +238,159 @@ func (r *MessageRepository) IsPinned(ctx context.Context, messageID string) (boo
 
 func (r *MessageRepository) SearchInChat(ctx context.Context, chatID, query string, limit int) ([]domain.Message, error) {
 	var msgs []domain.Message
-	like := "%" + query + "%"
-	err := r.db.WithContext(ctx).
-		Where("chat_id = ? AND deleted_at IS NULL AND text LIKE ?", chatID, like).
-		Order("created_at DESC").Limit(limit).Find(&msgs).Error
+	now := time.Now()
+	q := r.db.WithContext(ctx).
+		Where("chat_id = ? AND deleted_at IS NULL AND (expires_at IS NULL OR expires_at > ?)", chatID, now)
+	if r.db.Dialector.Name() == "postgres" {
+		q = q.Where("search_vector @@ websearch_to_tsquery('simple', ?)", query)
+	} else {
+		q = q.Where("text LIKE ?", "%"+query+"%")
+	}
+	err := q.Order("created_at DESC").Limit(limit).Find(&msgs).Error
 	return msgs, err
 }
 
 func (r *MessageRepository) SearchGlobal(ctx context.Context, userID, query string, limit int) ([]domain.Message, error) {
 	var msgs []domain.Message
-	like := "%" + query + "%"
-	err := r.db.WithContext(ctx).
+	now := time.Now()
+	q := r.db.WithContext(ctx).
 		Joins("JOIN chat_participants cp ON cp.chat_id = messages.chat_id").
-		Where("cp.user_id = ? AND messages.deleted_at IS NULL AND messages.text LIKE ?", userID, like).
-		Order("messages.created_at DESC").Limit(limit).Find(&msgs).Error
+		Where("cp.user_id = ? AND messages.deleted_at IS NULL AND (messages.expires_at IS NULL OR messages.expires_at > ?)", userID, now)
+	if r.db.Dialector.Name() == "postgres" {
+		q = q.Where("messages.search_vector @@ websearch_to_tsquery('simple', ?)", query)
+	} else {
+		q = q.Where("messages.text LIKE ?", "%"+query+"%")
+	}
+	err := q.Order("messages.created_at DESC").Limit(limit).Find(&msgs).Error
 	return msgs, err
+}
+
+// ExpireMessages помечает истёкшие исчезающие сообщения удалёнными для всех и
+// возвращает их список для realtime-уведомления.
+func (r *MessageRepository) ExpireMessages(ctx context.Context, now time.Time) ([]domain.Message, error) {
+	var msgs []domain.Message
+	if err := r.db.WithContext(ctx).
+		Where("expires_at IS NOT NULL AND expires_at <= ? AND deleted_for_all_at IS NULL", now).
+		Limit(500).Find(&msgs).Error; err != nil {
+		return nil, err
+	}
+	if len(msgs) == 0 {
+		return msgs, nil
+	}
+	ids := make([]string, 0, len(msgs))
+	for i := range msgs {
+		ids = append(ids, msgs[i].ID)
+		msgs[i].DeletedForAllAt = &now
+		msgs[i].DeletedAt = &now
+	}
+	if err := r.db.WithContext(ctx).Model(&domain.Message{}).
+		Where("id IN ?", ids).
+		Updates(map[string]interface{}{"deleted_for_all_at": now, "deleted_at": now}).Error; err != nil {
+		return nil, err
+	}
+	return msgs, nil
+}
+
+// --- Опросы ---
+
+func (r *MessageRepository) CreatePoll(ctx context.Context, p *domain.Poll) error {
+	if p.ID == "" {
+		p.ID = uuid.NewString()
+	}
+	if p.CreatedAt.IsZero() {
+		p.CreatedAt = time.Now()
+	}
+	return r.db.WithContext(ctx).Create(p).Error
+}
+
+func (r *MessageRepository) GetPoll(ctx context.Context, id string) (*domain.Poll, error) {
+	var p domain.Poll
+	if err := r.db.WithContext(ctx).Where("id = ?", id).First(&p).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, ErrMessageNotFound
+		}
+		return nil, err
+	}
+	return &p, nil
+}
+
+func (r *MessageRepository) GetPollByMessage(ctx context.Context, messageID string) (*domain.Poll, error) {
+	var p domain.Poll
+	if err := r.db.WithContext(ctx).Where("message_id = ?", messageID).First(&p).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, ErrMessageNotFound
+		}
+		return nil, err
+	}
+	return &p, nil
+}
+
+func (r *MessageRepository) ListPollsByMessageIDs(ctx context.Context, messageIDs []string) (map[string]*domain.Poll, error) {
+	out := make(map[string]*domain.Poll, len(messageIDs))
+	if len(messageIDs) == 0 {
+		return out, nil
+	}
+	var polls []domain.Poll
+	if err := r.db.WithContext(ctx).Where("message_id IN ?", messageIDs).Find(&polls).Error; err != nil {
+		return nil, err
+	}
+	for i := range polls {
+		p := polls[i]
+		out[p.MessageID] = &p
+	}
+	return out, nil
+}
+
+func (r *MessageRepository) ListPollVotes(ctx context.Context, pollIDs []string) ([]domain.PollVote, error) {
+	var votes []domain.PollVote
+	if len(pollIDs) == 0 {
+		return votes, nil
+	}
+	err := r.db.WithContext(ctx).Where("poll_id IN ?", pollIDs).Find(&votes).Error
+	return votes, err
+}
+
+func (r *MessageRepository) AddPollVote(ctx context.Context, vote *domain.PollVote) error {
+	vote.CreatedAt = time.Now()
+	return r.db.WithContext(ctx).
+		Clauses(clause.OnConflict{DoNothing: true}).
+		Create(vote).Error
+}
+
+func (r *MessageRepository) DeletePollVote(ctx context.Context, pollID, userID string, optionIndex int) error {
+	return r.db.WithContext(ctx).
+		Where("poll_id = ? AND user_id = ? AND option_index = ?", pollID, userID, optionIndex).
+		Delete(&domain.PollVote{}).Error
+}
+
+func (r *MessageRepository) DeleteUserPollVotes(ctx context.Context, pollID, userID string) error {
+	return r.db.WithContext(ctx).
+		Where("poll_id = ? AND user_id = ?", pollID, userID).
+		Delete(&domain.PollVote{}).Error
+}
+
+// --- Превью ссылок ---
+
+func (r *MessageRepository) GetLinkPreview(ctx context.Context, urlHash string) (*domain.LinkPreview, error) {
+	var p domain.LinkPreview
+	if err := r.db.WithContext(ctx).Where("url_hash = ?", urlHash).First(&p).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return &p, nil
+}
+
+func (r *MessageRepository) UpsertLinkPreview(ctx context.Context, p *domain.LinkPreview) error {
+	if p.FetchedAt.IsZero() {
+		p.FetchedAt = time.Now()
+	}
+	return r.db.WithContext(ctx).
+		Clauses(clause.OnConflict{
+			Columns:   []clause.Column{{Name: "url_hash"}},
+			DoUpdates: clause.AssignmentColumns([]string{"url", "title", "description", "image_url", "site_name", "type", "fetched_at", "expires_at"}),
+		}).Create(p).Error
 }
 
 // ListPinned возвращает закреплённые сообщения чата.

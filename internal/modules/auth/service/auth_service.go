@@ -2,9 +2,12 @@ package service
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
-	"math/rand"
+	"math/big"
+	"strings"
 	"time"
 
 	"github.com/jeogram/messenger/internal/config"
@@ -39,6 +42,10 @@ type AuthService struct {
 	webhooks *webhook.Dispatcher
 	devices  *notificationrepo.DeviceRepository
 	hub      realtime.Broadcaster
+	// localeProvider возвращает язык интерфейса пользователя (ru/en) для писем.
+	localeProvider func(ctx context.Context, userID string) string
+	// publicBaseURL — канонический внешний адрес сервиса для ссылок в письмах.
+	publicBaseURL string
 }
 
 func NewAuthService(repo *repository.UserRepository, vrfRepo *repository.VerificationRepository, jwt *auth.JWT, c *cache.Redis, mailer *mail.Mailer, authCfg config.AuthConfig, webhooks *webhook.Dispatcher, devices *notificationrepo.DeviceRepository) *AuthService {
@@ -47,6 +54,37 @@ func NewAuthService(repo *repository.UserRepository, vrfRepo *repository.Verific
 
 // SetBroadcaster подключает realtime-канал для события auth.code_sent.
 func (s *AuthService) SetBroadcaster(hub realtime.Broadcaster) { s.hub = hub }
+
+// SetLocaleProvider задаёт функцию, возвращающую язык пользователя (ru/en).
+func (s *AuthService) SetLocaleProvider(fn func(ctx context.Context, userID string) string) {
+	s.localeProvider = fn
+}
+
+// SetPublicBaseURL задаёт внешний адрес сервиса для ссылок подтверждения.
+func (s *AuthService) SetPublicBaseURL(base string) {
+	s.publicBaseURL = strings.TrimRight(strings.TrimSpace(base), "/")
+}
+
+func (s *AuthService) localeFor(ctx context.Context, userID string) string {
+	if s.localeProvider == nil {
+		return "ru"
+	}
+	return mail.NormalizeLocale(s.localeProvider(ctx, userID))
+}
+
+func (s *AuthService) verifyURLFor(token string, purpose domain.VerificationPurpose) string {
+	if token == "" || purpose != domain.PurposeEmailVerify || s.publicBaseURL == "" {
+		return ""
+	}
+	return s.publicBaseURL + "/auth/verify-email/confirm?token=" + token
+}
+
+func (s *AuthService) sendCodeEmail(ctx context.Context, userID, target, code string, purpose domain.VerificationPurpose, token string) error {
+	if s.mailer == nil {
+		return nil
+	}
+	return s.mailer.SendCodeLocalized(ctx, target, code, string(purpose), s.localeFor(ctx, userID), s.verifyURLFor(token, purpose))
+}
 
 // notifyCodeSent сообщает клиенту, что код подтверждения отправлен.
 func (s *AuthService) notifyCodeSent(userID, target, purpose string) {
@@ -70,9 +108,23 @@ func generateCode(length int) string {
 	const digits = "0123456789"
 	b := make([]byte, length)
 	for i := range b {
-		b[i] = digits[rand.Intn(len(digits))]
+		n, err := rand.Int(rand.Reader, big.NewInt(int64(len(digits))))
+		if err != nil {
+			b[i] = digits[time.Now().UnixNano()%int64(len(digits))]
+			continue
+		}
+		b[i] = digits[n.Int64()]
 	}
 	return string(b)
+}
+
+// generateToken возвращает случайный hex-токен для ссылки подтверждения.
+func generateToken() string {
+	b := make([]byte, 32)
+	if _, err := rand.Read(b); err != nil {
+		return fmt.Sprintf("%d", time.Now().UnixNano())
+	}
+	return hex.EncodeToString(b)
 }
 
 // Register creates a new account, then sends an email verification code.
@@ -141,15 +193,20 @@ func (s *AuthService) sendVerification(ctx context.Context, u *domain.User, purp
 		return
 	}
 	code := generateCode(s.authCfg.OTPLength)
+	token := ""
+	if purpose == domain.PurposeEmailVerify {
+		token = generateToken()
+	}
 	vc := &domain.VerificationCode{
 		UserID:    u.ID,
 		Target:    u.Email,
 		Purpose:   purpose,
 		Code:      code,
+		Token:     token,
 		ExpiresAt: time.Now().Add(s.authCfg.CodeTTL),
 	}
 	_ = s.vrfRepo.Create(ctx, vc)
-	if err := s.mailer.SendCode(ctx, u.Email, code, string(purpose)); err != nil {
+	if err := s.sendCodeEmail(ctx, u.ID, u.Email, code, purpose, token); err != nil {
 		log.Error().Err(err).Str("to", u.Email).Str("purpose", string(purpose)).
 			Msg("не удалось отправить код подтверждения на email")
 	}
@@ -169,6 +226,27 @@ func (s *AuthService) VerifyEmail(ctx context.Context, userID, code string) erro
 	_ = s.vrfRepo.MarkUsed(ctx, vc.ID)
 	u.EmailVerified = true
 	return s.repo.Update(ctx, u)
+}
+
+// VerifyEmailByToken подтверждает email по ссылке из письма (без JWT).
+// Возвращает подтверждённого пользователя для отображения результата.
+func (s *AuthService) VerifyEmailByToken(ctx context.Context, token string) (*domain.User, error) {
+	vc, err := s.vrfRepo.FindValidByToken(ctx, token, domain.PurposeEmailVerify)
+	if err != nil {
+		return nil, errors.New("invalid or expired link")
+	}
+	u, err := s.repo.GetByID(ctx, vc.UserID)
+	if err != nil {
+		return nil, err
+	}
+	if !u.EmailVerified {
+		u.EmailVerified = true
+		if err := s.repo.Update(ctx, u); err != nil {
+			return nil, err
+		}
+	}
+	_ = s.vrfRepo.MarkUsed(ctx, vc.ID)
+	return u, nil
 }
 
 // ResendVerification повторно отправляет код подтверждения email.
@@ -207,7 +285,7 @@ func (s *AuthService) RequestPhoneOTP(ctx context.Context, phone string) error {
 	if err := s.vrfRepo.Create(ctx, vc); err != nil {
 		return err
 	}
-	if err := s.mailer.SendCode(ctx, target, code, "вход по номеру телефона"); err != nil {
+	if err := s.sendCodeEmail(ctx, uidOrEmpty(u), target, code, domain.PurposePhoneOTP, ""); err != nil {
 		return err
 	}
 	s.notifyCodeSent(uidOrEmpty(u), target, string(domain.PurposePhoneOTP))
@@ -293,7 +371,7 @@ func (s *AuthService) ForgotPassword(ctx context.Context, email string) error {
 		ExpiresAt: time.Now().Add(s.authCfg.CodeTTL),
 	}
 	_ = s.vrfRepo.Create(ctx, vc)
-	if err := s.mailer.SendCode(ctx, u.Email, code, "сброс пароля"); err != nil {
+	if err := s.sendCodeEmail(ctx, u.ID, u.Email, code, domain.PurposePasswordReset, ""); err != nil {
 		log.Error().Err(err).Str("to", u.Email).Msg("не удалось отправить код сброса пароля")
 	}
 	return nil
@@ -432,7 +510,7 @@ func (s *AuthService) RequestEmailChange(ctx context.Context, userID, newEmail s
 	if err := s.vrfRepo.Create(ctx, vc); err != nil {
 		return err
 	}
-	if err := s.mailer.SendCode(ctx, newEmail, code, "подтверждение смены email"); err != nil {
+	if err := s.sendCodeEmail(ctx, userID, newEmail, code, domain.PurposeEmailChange, ""); err != nil {
 		log.Error().Err(err).Str("to", newEmail).Msg("не удалось отправить код смены email")
 	}
 	if u.Email != "" {
@@ -486,7 +564,7 @@ func (s *AuthService) RequestPhoneChange(ctx context.Context, userID, newPhone s
 	if err := s.vrfRepo.Create(ctx, vc); err != nil {
 		return err
 	}
-	if err := s.mailer.SendCode(ctx, target, code, "подтверждение смены телефона"); err != nil {
+	if err := s.sendCodeEmail(ctx, userID, target, code, domain.PurposePhoneChange, ""); err != nil {
 		log.Error().Err(err).Str("to", target).Msg("не удалось отправить код смены телефона")
 	}
 	return nil
