@@ -383,15 +383,20 @@ ws.on("message", (data) => {
 ### Запись звонка (LiveKit Egress)
 
 1. `POST /calls/livekit/{id}/record/start` запускает Egress-запись комнаты
-   (`call.recording = true`). Если LiveKit Egress не подключён (например, lite-стек без
-   сервиса `livekit-egress`) — ответ `503 recording_unavailable` с пояснением; прочая
+   (`RoomCompositeEgress`, MP4 в `/out/<room>.mp4`; `call.recording = true`).
+   В lite- и full-стеке сервис `livekit-egress` уже подключён к LiveKit и Redis.
+   Если Egress отсутствует/недоступен — ответ `503 recording_unavailable`; прочая
    ошибка LiveKit — `502 livekit_error`.
-2. `POST /calls/livekit/{id}/record/stop` останавливает запись и сохраняет
-   `recording: false`, `recording_url`, `recorded_at` в звонке. Ошибки те же: `503`
-   без Egress, `502` при прочих ошибках LiveKit.
+2. `POST /calls/livekit/{id}/record/stop` останавливает запись, дожидается
+   готовности файла (опрос `ListEgress`) и сохраняет `recording: false`,
+   `recording_url` (`<PUBLIC_BASE_URL>/recordings/<file>.mp4` для локального
+   output), `recorded_at`. Ошибки те же: `503` без Egress, `502` при прочих
+   ошибках/статусе `EGRESS_FAILED`.
 3. `GET /calls/livekit/{id}/recording` возвращает
    `{ call_id, recording, recording_url, recorded_at }`.
-4. Для завершённого/неактивного звонка `record/start` и `record/stop` возвращают
+4. `GET /recordings/{file}` раздаёт готовый MP4 из `RTC_RECORDING_DIR`
+   (публичный, поддерживает `Range`).
+5. Для завершённого/неактивного звонка `record/start` и `record/stop` возвращают
    `409 call_not_active`.
 
 ### Индикатор записи аудио/видео в чате

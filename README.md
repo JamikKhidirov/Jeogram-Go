@@ -83,7 +83,7 @@ Jeogram-Go/
 ├── internal/                     # код приложения (config, pkg, modules, server)
 ├── deploy/                       # Docker Compose и инфраструктура
 │   ├── docker-compose.yml        # полный стек (+ профили infra / ssl / tunnel / s3)
-│   ├── docker-compose.lite.yml   # лёгкий стек (PostgreSQL + Redis + LiveKit + app)
+│   ├── docker-compose.lite.yml   # лёгкий стек (PostgreSQL + Redis + LiveKit + Egress + app)
 │   ├── prometheus.yml
 │   ├── traefik.yml
 │   └── k8s/                      # Kubernetes-манифесты
@@ -125,9 +125,9 @@ Jeogram-Go/
   работает напрямую через оба транспорта.
 - **Ответ из уведомления**: пуш содержит `chat_id`; клиент (например, Android) может
   сразу отправить ответ `POST /chats/{chat_id}/messages` с текстом — без доп. экранов.
-- **Звонки**: WebRTC-сигналинг через WebSocket + LiveKit SFU (`jeogram_<call_id>`) и запись звонков в БД; управление:
+- **Звонки**: WebRTC-сигналинг через WebSocket + LiveKit SFU (`jeogram_<call_id>`) и запись звонков через LiveKit Egress (`livekit-egress` → MP4 в общем volume `/out` → `GET /recordings/{file}`, `503 recording_unavailable` только при недоступном Egress); управление:
   отключение микрофона/камеры (`POST /calls/livekit/{id}/mute` с best-effort `MutePublishedTrack` и опциональным `track_sid`), старт/стоп записи
-  (`POST /calls/{id}/record`, LiveKit Egress: `503 recording_unavailable` без Egress), список активных звонков (`GET /calls/active`),
+  (`POST /calls/livekit/{id}/record/start` и `/record/stop`, `GET /calls/livekit/{id}/recording`; также `POST /calls/{id}/record`), список активных звонков (`GET /calls/active`),
   присоединение к групповому звонку (`POST /calls/{id}/join`, LiveKit `join`/`token` с корректными грантами `roomJoin`, `room`, `canPublish`, `canSubscribe`, `canPublishData` и `409 call_not_active` для завершённого звонка); завершить/отклонить звонок может любой участник чата (`/end`, `/decline`, идемпотентно, `reason: declined`), `client_url` нормализуется до `ws://`/`wss://`, зависшие звонки закрываются cleanup-воркером (`RTC_CALL_STALE_TTL`)
 
 ## 📦 Стэк технологий
@@ -157,7 +157,7 @@ Jeogram-Go/
 
 1. запускает Docker Desktop, если он выключен;
 2. собирает образ `jeogram-api:latest` (виден в Docker Desktop → Images);
-3. поднимает `jeogram-app`, `jeogram-postgres`, `jeogram-redis`, `jeogram-livekit`;
+3. поднимает `jeogram-app`, `jeogram-postgres`, `jeogram-redis`, `jeogram-livekit` и `jeogram-livekit-egress` (+ one-shot `jeogram-livekit-egress-init` для подготовки `/out`);
 4. ждёт, пока API ответит `/health`, и печатает `BASE_URL`, Swagger и WebSocket;
 5. открывает Swagger UI в браузере.
 
@@ -182,18 +182,22 @@ cp .env.example .env          # обязательно заполните JWT_AC
 docker compose --env-file .env -f deploy/docker-compose.yml up --build -d
 ```
 
-По умолчанию поднимаются только необходимые сервисы: **PostgreSQL, Redis, LiveKit и app**.
+По умолчанию поднимаются только необходимые сервисы: **PostgreSQL, Redis, LiveKit, LiveKit Egress (запись звонков) и app**.
 Kafka, Prometheus, Grafana и pgAdmin вынесены в профиль `infra`:
 
 ```bash
 docker compose --env-file .env -f deploy/docker-compose.yml --profile infra up --build -d
 ```
 
-### Docker (облегчённый стек, 4 контейнера)
+### Docker (облегчённый стек: Postgres + Redis + LiveKit + Egress + app)
 
 ```bash
 docker compose --env-file .env -f deploy/docker-compose.lite.yml up --build -d
 ```
+
+Оба стека включают серверную запись звонков: `livekit-egress` пишет MP4 в общий
+volume `recordings-data` (`/out`), `app` раздаёт записи по `GET /recordings/{file}`.
+Первый запуск скачивает образ `livekit/egress:latest` (~1.2 ГБ).
 
 ### Доступ по Wi-Fi / локальной сети (телефон, другой ПК)
 

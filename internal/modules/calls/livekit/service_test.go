@@ -3,6 +3,7 @@ package livekit
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -560,6 +561,177 @@ func TestHTTPServerIntegration(t *testing.T) {
 	}
 	if !strings.HasPrefix(lastAuth, "Bearer ") {
 		t.Errorf("Expected Bearer Auth header, got '%s'", lastAuth)
+	}
+}
+
+// TestRecordingURL verifies mapping of Egress file locations to public URLs.
+func TestRecordingURL(t *testing.T) {
+	svc := &Service{}
+	svc.SetPublicBaseURL("http://192.168.31.15:8080/")
+
+	cases := map[string]string{
+		"/out/jeogram_call1.mp4":          "http://192.168.31.15:8080/recordings/jeogram_call1.mp4",
+		"file:///out/jeogram_call1.mp4":   "http://192.168.31.15:8080/recordings/jeogram_call1.mp4",
+		"out/jeogram_call1.mp4":           "http://192.168.31.15:8080/recordings/jeogram_call1.mp4",
+		"https://cdn.example.com/a/b.mp4": "https://cdn.example.com/a/b.mp4",
+		"":                                "",
+	}
+	for location, want := range cases {
+		if got := svc.recordingURL(location); got != want {
+			t.Errorf("recordingURL(%q) = %q, want %q", location, got, want)
+		}
+	}
+
+	noBase := &Service{}
+	if got := noBase.recordingURL("/out/test.mp4"); got != "/recordings/test.mp4" {
+		t.Errorf("recordingURL without base = %q, want /recordings/test.mp4", got)
+	}
+}
+
+// TestEgressInfoUnmarshal accepts Twirp snake_case and camelCase JSON, plus
+// numeric enum values.
+func TestEgressInfoUnmarshal(t *testing.T) {
+	var info egressInfo
+	snake := `{"egress_id":"EG_1","room_name":"jeogram_c1","status":"EGRESS_COMPLETE","file_results":[{"filename":"jeogram_c1.mp4","location":"/out/jeogram_c1.mp4"}]}`
+	if err := json.Unmarshal([]byte(snake), &info); err != nil {
+		t.Fatalf("unmarshal snake_case: %v", err)
+	}
+	if info.EgressID != "EG_1" || info.Status != "EGRESS_COMPLETE" || info.fileLocation() != "/out/jeogram_c1.mp4" {
+		t.Fatalf("unexpected snake_case result: %+v", info)
+	}
+	if !egressStatusTerminal(info.Status) || egressStatusFailed(info.Status) {
+		t.Fatalf("EGRESS_COMPLETE must be terminal but not failed")
+	}
+
+	var camel egressInfo
+	camelJSON := `{"egressId":"EG_2","roomName":"jeogram_c1","status":3,"fileResults":[{"location":"file:///out/x.mp4"}]}`
+	if err := json.Unmarshal([]byte(camelJSON), &camel); err != nil {
+		t.Fatalf("unmarshal camelCase: %v", err)
+	}
+	if camel.EgressID != "EG_2" || camel.RoomName != "jeogram_c1" || camel.Status != "EGRESS_COMPLETE" || camel.fileLocation() != "file:///out/x.mp4" {
+		t.Fatalf("unexpected camelCase result: %+v", camel)
+	}
+
+	var failed egressInfo
+	if err := json.Unmarshal([]byte(`{"status":"EGRESS_FAILED","error":"boom"}`), &failed); err != nil {
+		t.Fatalf("unmarshal failed: %v", err)
+	}
+	if !egressStatusFailed(failed.Status) || failed.Error != "boom" {
+		t.Fatalf("expected failed status, got %+v", failed)
+	}
+}
+
+// TestStopRecordingPollsUntilFileReady exercises the async Egress stop flow.
+func TestStopRecordingPollsUntilFileReady(t *testing.T) {
+	listCalls := 0
+	var lastStopBody map[string]interface{}
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "ListEgress"):
+			listCalls++
+			switch listCalls {
+			case 1:
+				_, _ = w.Write([]byte(`{"items":[{"egress_id":"EG_1","room_name":"jeogram_c1","status":"EGRESS_ACTIVE"}]}`))
+			case 2:
+				_, _ = w.Write([]byte(`{"items":[{"egress_id":"EG_1","room_name":"jeogram_c1","status":"EGRESS_ENDING"}]}`))
+			default:
+				_, _ = w.Write([]byte(`{"items":[{"egress_id":"EG_1","room_name":"jeogram_c1","status":"EGRESS_COMPLETE","file_results":[{"location":"/out/jeogram_c1.mp4"}]}]}`))
+			}
+		case strings.HasSuffix(r.URL.Path, "StopEgress"):
+			_ = json.NewDecoder(r.Body).Decode(&lastStopBody)
+			_, _ = w.Write([]byte(`{"egress_id":"EG_1","room_name":"jeogram_c1","status":"EGRESS_ENDING"}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer ts.Close()
+
+	svc := &Service{
+		apiKey:     "test-key",
+		apiSecret:  "test-secret",
+		serverURL:  ts.URL,
+		httpClient: &http.Client{Timeout: 5 * time.Second},
+	}
+	svc.SetPublicBaseURL("http://192.168.31.15:8080")
+	got, err := svc.StopRecording(context.Background(), "jeogram_c1")
+	if err != nil {
+		t.Fatalf("StopRecording() error = %v", err)
+	}
+	want := "http://192.168.31.15:8080/recordings/jeogram_c1.mp4"
+	if got != want {
+		t.Fatalf("StopRecording() = %q, want %q", got, want)
+	}
+	if lastStopBody["egress_id"] != "EG_1" {
+		t.Fatalf("unexpected StopEgress body: %+v", lastStopBody)
+	}
+	if listCalls < 3 {
+		t.Fatalf("expected polling ListEgress calls, got %d", listCalls)
+	}
+}
+
+// TestStopRecordingErrors covers missing Egress, no active recording and
+// failed Egress status.
+func TestStopRecordingErrors(t *testing.T) {
+	tests := []struct {
+		name       string
+		listBody   string
+		listStatus int
+		stopBody   string
+		wantErr    error
+		wantSubstr string
+	}{
+		{
+			name:       "egress unavailable",
+			listStatus: http.StatusNotFound,
+			listBody:   `{"code":"not_found","msg":"egress service not found"}`,
+			wantErr:    ErrEgressUnavailable,
+		},
+		{
+			name:       "no active recording",
+			listStatus: http.StatusOK,
+			listBody:   `{"items":[{"egress_id":"EG_1","room_name":"other","status":"EGRESS_ACTIVE"}]}`,
+			wantSubstr: "no active recording",
+		},
+		{
+			name:       "failed status",
+			listStatus: http.StatusOK,
+			listBody:   `{"items":[{"egress_id":"EG_1","room_name":"jeogram_c1","status":"EGRESS_ACTIVE"}]}`,
+			stopBody:   `{"egress_id":"EG_1","room_name":"jeogram_c1","status":"EGRESS_FAILED","error":"chrome crashed"}`,
+			wantSubstr: "recording failed",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if strings.HasSuffix(r.URL.Path, "ListEgress") {
+					w.WriteHeader(tt.listStatus)
+					_, _ = w.Write([]byte(tt.listBody))
+					return
+				}
+				if strings.HasSuffix(r.URL.Path, "StopEgress") && tt.stopBody != "" {
+					_, _ = w.Write([]byte(tt.stopBody))
+					return
+				}
+				w.WriteHeader(http.StatusNotFound)
+			}))
+			defer ts.Close()
+			svc := &Service{
+				apiKey:     "test-key",
+				apiSecret:  "test-secret",
+				serverURL:  ts.URL,
+				httpClient: &http.Client{Timeout: 5 * time.Second},
+			}
+			_, err := svc.StopRecording(context.Background(), "jeogram_c1")
+			if err == nil {
+				t.Fatalf("StopRecording() expected error")
+			}
+			if tt.wantErr != nil && !errors.Is(err, tt.wantErr) {
+				t.Fatalf("StopRecording() error = %v, want errors.Is %v", err, tt.wantErr)
+			}
+			if tt.wantSubstr != "" && !strings.Contains(err.Error(), tt.wantSubstr) {
+				t.Fatalf("StopRecording() error = %v, want substring %q", err, tt.wantSubstr)
+			}
+		})
 	}
 }
 

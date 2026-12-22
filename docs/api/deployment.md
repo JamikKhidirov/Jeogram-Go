@@ -14,9 +14,10 @@ stop.cmd             # остановить стек (данные сохран�
 ```
 
 `start.cmd` собирает образ `jeogram-api:latest`, поднимает контейнеры `jeogram-app`,
-`jeogram-postgres`, `jeogram-redis`, `jeogram-livekit`, ждёт `/health` и печатает
-`BASE_URL`, Swagger и WebSocket-ссылки. По умолчанию используется облегчённый стек
-`deploy/docker-compose.lite.yml` (4 контейнера, PostgreSQL, а не SQLite).
+`jeogram-postgres`, `jeogram-redis`, `jeogram-livekit` и `jeogram-livekit-egress`
+(+ one-shot `jeogram-livekit-egress-init`, который готовит volume `/out`), ждёт `/health`
+и печатает `BASE_URL`, Swagger и WebSocket-ссылки. По умолчанию используется
+облегчённый стек `deploy/docker-compose.lite.yml` (PostgreSQL, а не SQLite).
 
 Вручную:
 
@@ -34,7 +35,31 @@ docker compose --env-file .env -f deploy/docker-compose.yml up -d --build
 - PostgreSQL: `localhost:5432` (jeogram/jeogram)
 - Redis: `localhost:6379`
 - LiveKit: `ws://<IP-компьютера>:7880`
+- Записи звонков (Egress): общий volume `recordings-data` (`/out` в `app` и
+  `livekit-egress`), файлы доступны по `<PUBLIC_BASE_URL>/recordings/<файл>.mp4`
 - Kafka / Prometheus / Grafana / pgAdmin — только в полном стеке / профиле `infra`.
+
+## Запись звонков (LiveKit Egress)
+
+Оба compose-файла (`deploy/docker-compose.lite.yml` и `deploy/docker-compose.yml`)
+включают сервис `livekit-egress` и one-shot `livekit-egress-init`:
+
+- `livekit-egress-init` (`alpine:3.20`) создаёт `/out` в volume `recordings-data`
+  и выдаёт `chmod 0777`, т.к. Egress работает под пользователем `egress`.
+- `livekit-egress` (`livekit/egress:latest`) получает YAML через
+  `EGRESS_CONFIG_BODY`: `api_key: devkey`, `api_secret: secret`,
+  `ws_url: ws://livekit:7880`, `insecure: true`, `health_port: 7981`,
+  `redis.address: redis:6379`, лимит `file_output_max_duration: 2h`,
+  `shm_size: 1gb`. Healthcheck: `curl -fsS http://localhost:7981/`.
+- LiveKit запускается с `--redis-host redis:6379` (общий Redis с Egress) и
+  зависит от healthy `redis`.
+- `app` получает `RTC_RECORDING_ENABLED=true`, `RTC_RECORDING_DIR=/out`, монтирует
+  `recordings-data:/out` и раздаёт записи через `GET /recordings/{file}`.
+
+Первый `docker compose up` скачивает образ Egress (~1.2 ГБ). Для внешнего
+хранилища вместо локального `/out` можно настроить `storage`/`backup` (S3/MinIO)
+в `EGRESS_CONFIG_BODY` — тогда `recording_url` будет исходным HTTP(S)-URL.
+Подробности API — в [calls.md](calls.md#запись).
 
 ## Один постоянный адрес для мобильного клиента
 
@@ -91,7 +116,7 @@ docker compose --env-file .env -f deploy/docker-compose.yml up -d --build app po
 | `ADMIN_USER_IDS` | список admin UUID (`*` = все) |
 | `SOCKETIO_ENABLED` | включить Socket.IO транспорт (по умолчанию `true`) |
 | `LIVEKIT_ENABLED` / `LIVEKIT_API_KEY` / `LIVEKIT_API_SECRET` / `LIVEKIT_PUBLIC_URL` / `LIVEKIT_ROOM_PREFIX` | LiveKit SFU и публичный `client_url` (`ws://`/`wss://`) |
-| `RTC_*` | STUN/TURN и запись WebRTC-звонков |
+| `RTC_*` | STUN/TURN (`RTC_STUN_SERVERS`, `RTC_TURN_SERVERS`, `RTC_TURN_USER`, `RTC_TURN_PASSWORD`), `RTC_RECORDING_ENABLED`, `RTC_RECORDING_DIR` |
 | `RTC_CALL_STALE_TTL` | через сколько завершать зависший звонок (`2m` по умолчанию) |
 | `MESSAGE_EDIT_WINDOW` / `MESSAGE_DELETE_FOR_ALL_WINDOW` | окна редактирования/удаления |
 | `TENOR_API_KEY` | ключ поиска GIF (`GET /media/gif/search`; без ключа — `503 gif_search_unavailable`) |

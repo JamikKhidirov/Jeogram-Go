@@ -401,9 +401,10 @@ go test ./...
 (WS + Socket.IO, дефолты, 422/403), а также LiveKit: создание комнаты,
 список комнат, выдача клиентского токена (гранты `roomJoin`, `room`,
 `canPublish`, `canSubscribe`, `canPublishData`, проверка `/rtc/validate`),
-участники, best-effort mute, `503 recording_unavailable` без Egress,
-`409 call_not_active` для завершённого звонка, удаление комнаты и идемпотентное
-завершение звонка.
+участники, best-effort mute, `503 recording_unavailable` при недоступном Egress,
+запись через `livekit-egress` (`RoomCompositeEgress` → MP4 в общем volume `/out`
+→ `GET /recordings/{file}`), `409 call_not_active` для завершённого звонка,
+удаление комнаты и идемпотентное завершение звонка.
 
 ### LiveKit: что именно проверяется
 
@@ -419,10 +420,12 @@ go test ./...
 - `POST /calls/livekit/{id}/mute` best-effort вызывает LiveKit
   `MutePublishedTrack` (по `kind` или `track_sid`) и рассылает
   `call.participant_muted` через WebSocket и Socket.IO.
-- `record/start` и `record/stop` без подключённого LiveKit Egress (lite-стек)
-  возвращают `503 recording_unavailable` с понятным пояснением; прочая ошибка
-  LiveKit — `502 livekit_error`. `record/stop` сохраняет `recording: false`,
-  `recording_url`, `recorded_at`; `GET .../recording` отдаёт
-  `{ call_id, recording, recording_url, recorded_at }`.
+- `record/start` и `record/stop` работают через `livekit-egress` (в lite- и
+  full-стеке сервис подключён к LiveKit и Redis); при недоступном Egress —
+  `503 recording_unavailable`, прочая ошибка LiveKit/Egress — `502 livekit_error`.
+  Локальный output пишется в volume `recordings-data` (`/out`), `record/stop`
+  сохраняет `recording: false`, `recording_url` (`<PUBLIC_BASE_URL>/recordings/<file>.mp4`),
+  `recorded_at`; `GET .../recording` отдаёт `{ call_id, recording, recording_url, recorded_at }`,
+  а `GET /recordings/{file}` раздаёт MP4 (Range/206).
 - `GET /calls/livekit/rooms` отражает созданную комнату, а после `/end`
   комната удаляется.

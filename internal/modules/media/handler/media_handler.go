@@ -4,6 +4,7 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -18,12 +19,19 @@ import (
 
 // MediaHandler handles uploads and static serving of media.
 type MediaHandler struct {
-	svc *service.MediaService
-	jwt *auth.JWT
+	svc           *service.MediaService
+	jwt           *auth.JWT
+	recordingsDir string
 }
 
 func NewMediaHandler(svc *service.MediaService, jwt *auth.JWT) *MediaHandler {
 	return &MediaHandler{svc: svc, jwt: jwt}
+}
+
+// SetRecordingsDir sets the directory containing LiveKit Egress recordings
+// served by GET /recordings/{file}.
+func (h *MediaHandler) SetRecordingsDir(dir string) {
+	h.recordingsDir = strings.TrimSpace(dir)
 }
 
 // RegisterRoutes mounts media endpoints.
@@ -41,6 +49,7 @@ func (h *MediaHandler) RegisterRoutes(r chi.Router) {
 	r.With(middleware.JWTAuth(h.jwt)).Post("/media/upload", h.Upload)
 	r.Get("/media/gif/search", h.GIFSearch)
 	r.Get("/media/{type}/{file}", h.Serve)
+	r.Get("/recordings/{file}", h.ServeRecording)
 	r.Get("/media/{id}/download", h.Download)
 	r.Get("/media/{id}/thumbnail", h.Thumbnail)
 	r.Get("/media/{id}", h.GetByID)
@@ -113,6 +122,44 @@ func (h *MediaHandler) Serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeMediaBytes(w, data, contentTypeForKey(key))
+}
+
+// ServeRecording отдаёт готовую запись звонка (MP4) из RTC_RECORDING_DIR.
+// Поддерживает Range-запросы для воспроизведения видео на клиентах.
+// @Summary Получить запись звонка
+// @Tags media
+// @Produce video/mp4
+// @Param file path string true "имя файла записи (например jeogram_<call_id>.mp4)"
+// @Success 200
+// @Router /recordings/{file} [get]
+func (h *MediaHandler) ServeRecording(w http.ResponseWriter, r *http.Request) {
+	file := chi.URLParam(r, "file")
+	if h.recordingsDir == "" || file == "" || file == "." || file == ".." ||
+		strings.ContainsAny(file, `/\`) || filepath.Base(file) != file {
+		response.WriteError(w, http.StatusNotFound, "not_found", "recording not found")
+		return
+	}
+	full := filepath.Join(h.recordingsDir, file)
+	rel, err := filepath.Rel(h.recordingsDir, full)
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		response.WriteError(w, http.StatusNotFound, "not_found", "recording not found")
+		return
+	}
+	f, err := os.Open(full)
+	if err != nil {
+		response.WriteError(w, http.StatusNotFound, "not_found", "recording not found")
+		return
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || info.IsDir() {
+		response.WriteError(w, http.StatusNotFound, "not_found", "recording not found")
+		return
+	}
+	w.Header().Set("Content-Type", "video/mp4")
+	w.Header().Set("Content-Disposition", `inline; filename="`+strings.ReplaceAll(file, `"`, "")+`"`)
+	w.Header().Set("Cache-Control", "private, max-age=3600")
+	http.ServeContent(w, r, file, info.ModTime(), f)
 }
 
 // GetByID отдаёт файл по id (inline, с корректным Content-Type) и метаданные.

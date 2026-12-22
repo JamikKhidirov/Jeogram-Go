@@ -107,11 +107,12 @@ npm install socket.io-client@2.3.1
 - `POST /calls/livekit/{id}/join` — присоединиться к групповому звонку (`token`, `room_name`, `client_url`)
 - `GET /calls/livekit/{id}/token` — получить LiveKit JWT-токен
 - `POST /calls/livekit/{id}/mute` — мьют микрофона/камеры (`kind`, `muted`, опционально `track_sid`; best-effort forwarding в LiveKit)
-- `POST /calls/livekit/{id}/record/start` — запустить запись (без Egress → `503 recording_unavailable`, неактивный звонок → `409 call_not_active`)
-- `POST /calls/livekit/{id}/record/stop` — остановить запись (те же ошибки; сохраняет `recording`, `recording_url`, `recorded_at`)
+- `POST /calls/livekit/{id}/record/start` — запустить запись (`RoomCompositeEgress`; без Egress → `503 recording_unavailable`, неактивный звонок → `409 call_not_active`)
+- `POST /calls/livekit/{id}/record/stop` — остановить запись (те же ошибки; сохраняет `recording`, `recording_url`, `recorded_at`; локальный файл доступен по `GET /recordings/{file}`)
 - `GET /calls/livekit/{id}/recording` — получить `{ call_id, recording, recording_url, recorded_at }`
 - `GET /calls/livekit/rooms` — список активных комнат
 - `GET /calls/livekit/ice-servers` — ICE-серверы + `client_url` (`ws://`/`wss://`) + `recording_enabled`
+- `GET /recordings/{file}` — публичная раздача MP4-записи звонка из `RTC_RECORDING_DIR` (Range/206)
 
 ### WebRTC-сигналинг
 

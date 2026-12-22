@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
+	"path"
 	"strings"
 	"time"
 
@@ -38,17 +40,18 @@ var (
 )
 
 type Service struct {
-	apiKey      string
-	apiSecret   string
-	serverURL   string
-	publicURL   string
-	roomPrefix  string
-	rtc         config.RTCConfig
-	repo        *callrepo.CallRepository
-	chats       *repository.ChatRepository
-	webhooks    *webhook.Dispatcher
-	httpClient  *http.Client
-	broadcaster realtime.Broadcaster
+	apiKey        string
+	apiSecret     string
+	serverURL     string
+	publicURL     string
+	roomPrefix    string
+	rtc           config.RTCConfig
+	repo          *callrepo.CallRepository
+	chats         *repository.ChatRepository
+	webhooks      *webhook.Dispatcher
+	httpClient    *http.Client
+	broadcaster   realtime.Broadcaster
+	publicBaseURL string
 }
 
 func NewService(cfg config.LiveKitConfig, rtc config.RTCConfig, repo *callrepo.CallRepository, chats *repository.ChatRepository, webhooks *webhook.Dispatcher) (*Service, error) {
@@ -82,6 +85,11 @@ func NewService(cfg config.LiveKitConfig, rtc config.RTCConfig, repo *callrepo.C
 
 // SetBroadcaster attaches a realtime broadcaster for call events.
 func (s *Service) SetBroadcaster(b realtime.Broadcaster) { s.broadcaster = b }
+
+// SetPublicBaseURL sets the public base URL used to build recording URLs.
+func (s *Service) SetPublicBaseURL(base string) {
+	s.publicBaseURL = strings.TrimRight(strings.TrimSpace(base), "/")
+}
 
 // ClientURL returns the public LiveKit address clients must connect to.
 // Always uses ws:// or wss:// as required by the LiveKit SDK.
@@ -225,6 +233,194 @@ func (s *Service) ListParticipants(ctx context.Context, roomName string) ([]Part
 	return res.Participants, nil
 }
 
+// egressInfo is the subset of LiveKit's EgressInfo used by the recording API.
+type egressInfo struct {
+	EgressID    string          `json:"egress_id"`
+	RoomName    string          `json:"room_name"`
+	Status      string          `json:"status"`
+	Error       string          `json:"error"`
+	FileResults []egressFileRef `json:"file_results"`
+	File        *egressFileRef  `json:"file"`
+	Result      struct {
+		File *egressFileRef `json:"file"`
+	} `json:"result"`
+}
+
+type egressFileRef struct {
+	Filename string `json:"filename"`
+	Location string `json:"location"`
+}
+
+// UnmarshalJSON accepts both proto snake_case (Twirp) and lowerCamelCase
+// field names, as well as string or numeric EgressStatus values.
+func (e *egressInfo) UnmarshalJSON(data []byte) error {
+	raw := map[string]json.RawMessage{}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	*e = egressInfo{
+		EgressID: rawString(raw, "egress_id", "egressId"),
+		RoomName: rawString(raw, "room_name", "roomName"),
+		Status:   parseEgressStatus(raw["status"]),
+		Error:    rawString(raw, "error"),
+	}
+	for _, key := range []string{"file_results", "fileResults"} {
+		v, ok := raw[key]
+		if !ok {
+			continue
+		}
+		var files []egressFileRef
+		if err := json.Unmarshal(v, &files); err == nil {
+			e.FileResults = files
+			break
+		}
+		var one egressFileRef
+		if err := json.Unmarshal(v, &one); err == nil && (one.Location != "" || one.Filename != "") {
+			e.FileResults = []egressFileRef{one}
+			break
+		}
+	}
+	if v, ok := raw["file"]; ok {
+		var f egressFileRef
+		if err := json.Unmarshal(v, &f); err == nil {
+			e.File = &f
+		}
+	}
+	if v, ok := raw["result"]; ok {
+		var res struct {
+			File *egressFileRef `json:"file"`
+		}
+		if err := json.Unmarshal(v, &res); err == nil {
+			e.Result.File = res.File
+		}
+	}
+	return nil
+}
+
+func rawString(raw map[string]json.RawMessage, keys ...string) string {
+	for _, key := range keys {
+		v, ok := raw[key]
+		if !ok {
+			continue
+		}
+		var s string
+		if err := json.Unmarshal(v, &s); err == nil {
+			return s
+		}
+	}
+	return ""
+}
+
+func parseEgressStatus(raw json.RawMessage) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	var s string
+	if err := json.Unmarshal(raw, &s); err == nil {
+		return normalizeEgressStatus(s)
+	}
+	var n int
+	if err := json.Unmarshal(raw, &n); err == nil {
+		switch n {
+		case 0:
+			return "EGRESS_STARTING"
+		case 1:
+			return "EGRESS_ACTIVE"
+		case 2:
+			return "EGRESS_ENDING"
+		case 3:
+			return "EGRESS_COMPLETE"
+		case 4:
+			return "EGRESS_FAILED"
+		case 5:
+			return "EGRESS_ABORTED"
+		case 6:
+			return "EGRESS_LIMIT_REACHED"
+		}
+	}
+	return ""
+}
+
+func normalizeEgressStatus(status string) string {
+	s := strings.ToUpper(strings.TrimSpace(status))
+	switch s {
+	case "0":
+		return "EGRESS_STARTING"
+	case "1":
+		return "EGRESS_ACTIVE"
+	case "2":
+		return "EGRESS_ENDING"
+	case "3":
+		return "EGRESS_COMPLETE"
+	case "4":
+		return "EGRESS_FAILED"
+	case "5":
+		return "EGRESS_ABORTED"
+	case "6":
+		return "EGRESS_LIMIT_REACHED"
+	}
+	return s
+}
+
+func (e *egressInfo) fileLocation() string {
+	if e == nil {
+		return ""
+	}
+	for i := range e.FileResults {
+		if e.FileResults[i].Location != "" {
+			return e.FileResults[i].Location
+		}
+	}
+	if e.File != nil && e.File.Location != "" {
+		return e.File.Location
+	}
+	if e.Result.File != nil {
+		return e.Result.File.Location
+	}
+	return ""
+}
+
+func egressStatusFailed(status string) bool {
+	switch normalizeEgressStatus(status) {
+	case "EGRESS_FAILED", "EGRESS_ABORTED", "EGRESS_LIMIT_REACHED":
+		return true
+	}
+	return false
+}
+
+func egressStatusTerminal(status string) bool {
+	return egressStatusFailed(status) || normalizeEgressStatus(status) == "EGRESS_COMPLETE"
+}
+
+// recordingURL maps an Egress file location to a URL served by Jeogram.
+// Local Egress outputs (e.g. /out/room.mp4 or file:///out/room.mp4) are
+// exposed through GET /recordings/{file}; remote HTTP(S) URLs are kept as-is.
+func (s *Service) recordingURL(location string) string {
+	loc := strings.TrimSpace(location)
+	if loc == "" {
+		return ""
+	}
+	lower := strings.ToLower(loc)
+	if strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") {
+		return loc
+	}
+	if strings.HasPrefix(lower, "file://") {
+		if u, err := url.Parse(loc); err == nil && u.Path != "" {
+			loc = u.Path
+		}
+	}
+	loc = strings.ReplaceAll(loc, "\\", "/")
+	name := path.Base(loc)
+	if name == "" || name == "." || name == "/" {
+		return ""
+	}
+	urlPath := "/recordings/" + url.PathEscape(name)
+	if s.publicBaseURL == "" {
+		return urlPath
+	}
+	return s.publicBaseURL + urlPath
+}
+
 // StartRecording starts a composite (room) recording through the egress service.
 // Требует развёрнутого livekit-egress, иначе LiveKit вернёт ошибку.
 func (s *Service) StartRecording(ctx context.Context, roomName string) error {
@@ -262,20 +458,15 @@ func (s *Service) StopRecording(ctx context.Context, roomName string) (string, e
 		return "", fmt.Errorf("list egress: %w", err)
 	}
 	var list struct {
-		Items []struct {
-			EgressID string `json:"egress_id"`
-			RoomName string `json:"room_name"`
-			Status   string `json:"status"`
-			File     struct {
-				Filename string `json:"filename"`
-				Location string `json:"location"`
-			} `json:"file"`
-		} `json:"items"`
+		Items []egressInfo `json:"items"`
 	}
 	_ = json.Unmarshal(data, &list)
 	target := ""
 	for _, item := range list.Items {
-		if item.RoomName == roomName {
+		if item.RoomName != roomName || item.EgressID == "" {
+			continue
+		}
+		if !egressStatusTerminal(item.Status) {
 			target = item.EgressID
 			break
 		}
@@ -288,16 +479,58 @@ func (s *Service) StopRecording(ctx context.Context, roomName string) (string, e
 	if err != nil {
 		return "", fmt.Errorf("stop recording: %w", err)
 	}
-	var stopped struct {
-		Result struct {
-			File struct {
-				Location string `json:"location"`
-			} `json:"file"`
-		} `json:"result"`
-	}
+	var stopped egressInfo
 	_ = json.Unmarshal(stop, &stopped)
-	log.Info().Str("room", roomName).Str("url", stopped.Result.File.Location).Msg("livekit recording stopped")
-	return stopped.Result.File.Location, nil
+	if stopped.fileLocation() != "" {
+		location := stopped.fileLocation()
+		log.Info().Str("room", roomName).Str("location", location).Msg("livekit recording stopped")
+		return s.recordingURL(location), nil
+	}
+	if egressStatusFailed(stopped.Status) {
+		return "", fmt.Errorf("recording failed: %s %s", stopped.Status, stopped.Error)
+	}
+
+	// Egress finishes (and uploads/publishes the output) asynchronously after
+	// StopEgress. Poll the egress info until the file location is available.
+	deadline := time.Now().Add(20 * time.Second)
+	for {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+		if time.Now().After(deadline) {
+			return "", fmt.Errorf("recording file for room %s is not ready yet", roomName)
+		}
+		select {
+		case <-ctx.Done():
+			return "", ctx.Err()
+		case <-time.After(300 * time.Millisecond):
+		}
+		pollData, err := s.apiCall(ctx, twirpEgressService, "ListEgress",
+			map[string]interface{}{"egress_id": target}, map[string]interface{}{"roomRecord": true})
+		if err != nil {
+			return "", fmt.Errorf("list egress: %w", err)
+		}
+		var poll struct {
+			Items []egressInfo `json:"items"`
+		}
+		_ = json.Unmarshal(pollData, &poll)
+		for i := range poll.Items {
+			info := &poll.Items[i]
+			if info.EgressID != "" && info.EgressID != target {
+				continue
+			}
+			if info.EgressID == "" && info.RoomName != roomName {
+				continue
+			}
+			if loc := info.fileLocation(); loc != "" {
+				log.Info().Str("room", roomName).Str("location", loc).Msg("livekit recording stopped")
+				return s.recordingURL(loc), nil
+			}
+			if egressStatusFailed(info.Status) {
+				return "", fmt.Errorf("recording failed: %s %s", info.Status, info.Error)
+			}
+		}
+	}
 }
 
 // GenerateAccessToken builds a client access token for a room.

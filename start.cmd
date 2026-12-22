@@ -7,7 +7,7 @@ echo ============================================================
 echo   Jeogram Messenger - starting Docker stack
 echo ============================================================
 echo.
-echo   Default: lite stack (postgres, redis, livekit, app)
+echo   Default: lite stack (postgres, redis, livekit, livekit-egress, app)
 echo   Full stack:   start.cmd -Mode full -Infra
 echo.
 

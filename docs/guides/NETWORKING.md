@@ -305,7 +305,7 @@ HTTPS-доменом ничего настраивать не нужно.
 
 ## 7. Чек-лист «собрал один раз и работает»
 
-1. Запуск одной кнопкой: `start.cmd` (Docker) — образ `jeogram-api:latest` + 4 контейнера.
+1. Запуск одной кнопкой: `start.cmd` (Docker) — образ `jeogram-api:latest` + стек с PostgreSQL, Redis, LiveKit, LiveKit Egress и app (one-shot `livekit-egress-init` готовит `/out`).
 2. Адрес закреплён:
    - LAN: DHCP reservation на роутере + `PUBLIC_BASE_URL=http://192.168.31.15:8080`;
    - или публичный домен + `PUBLIC_BASE_URL=https://api.example.com`.

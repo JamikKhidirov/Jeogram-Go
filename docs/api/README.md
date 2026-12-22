@@ -5,7 +5,7 @@
 
 Полная интерактивная спецификация доступна в Swagger UI:
 `<BASE_URL>/swagger/index.html` (файл спецификации — `docs/swagger.json`,
-147 путей / 203 HTTP-операции). Этот каталог содержит подробное описание
+165 путей / 225 HTTP-операций). Этот каталог содержит подробное описание
 групп эндпоинтов на русском языке.
 
 ## Содержание
@@ -37,7 +37,7 @@ PUBLIC_BASE_URL=http://192.168.31.15:8080   # Wi-Fi/LAN; IP хоста, а не 
 ```
 
 Запуск в один клик на Windows: `start.cmd` (облегчённый стек
-`deploy/docker-compose.lite.yml`: app + PostgreSQL + Redis + LiveKit), остановка —
+`deploy/docker-compose.lite.yml`: app + PostgreSQL + Redis + LiveKit + Egress), остановка —
 `stop.cmd`, полный стек — `start.cmd -Mode full`. Сервер слушает `0.0.0.0`,
 поэтому телефон в той же сети открывает сервер по IP компьютера.
 

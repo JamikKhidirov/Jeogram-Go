@@ -1050,7 +1050,7 @@ paths:
         name: body
         required: true
         schema:
-          $ref: '#/definitions/modules_admin_handler.broadcastRequest'
+          $ref: '#/definitions/github_com_jeogram_messenger_internal_modules_admin_handler.broadcastRequest'
       produces:
       - application/json
       responses:
@@ -1207,7 +1207,7 @@ paths:
         name: body
         required: true
         schema:
-          $ref: '#/definitions/modules_admin_handler.createUserRequest'
+          $ref: '#/definitions/github_com_jeogram_messenger_internal_modules_admin_handler.createUserRequest'
       produces:
       - application/json
       responses:
@@ -1314,7 +1314,7 @@ paths:
         name: body
         required: true
         schema:
-          $ref: '#/definitions/modules_admin_handler.setRoleRequest'
+          $ref: '#/definitions/github_com_jeogram_messenger_internal_modules_admin_handler.setRoleRequest'
       produces:
       - application/json
       responses:
@@ -1409,7 +1409,7 @@ paths:
         name: body
         required: true
         schema:
-          $ref: '#/definitions/github_com_jeogram_messenger_internal_modules_auth_handler.verify2FARequest'
+          $ref: '#/definitions/modules_auth_handler.verify2FARequest'
       produces:
       - application/json
       responses:
@@ -1430,7 +1430,7 @@ paths:
         name: body
         required: true
         schema:
-          $ref: '#/definitions/github_com_jeogram_messenger_internal_modules_auth_handler.changeEmailRequest'
+          $ref: '#/definitions/modules_auth_handler.changeEmailRequest'
       produces:
       - application/json
       responses:
@@ -1453,7 +1453,7 @@ paths:
         name: body
         required: true
         schema:
-          $ref: '#/definitions/github_com_jeogram_messenger_internal_modules_auth_handler.changeEmailRequest'
+          $ref: '#/definitions/modules_auth_handler.changeEmailRequest'
       produces:
       - application/json
       responses:
@@ -1476,7 +1476,7 @@ paths:
         name: body
         required: true
         schema:
-          $ref: '#/definitions/github_com_jeogram_messenger_internal_modules_auth_handler.changePasswordRequest'
+          $ref: '#/definitions/modules_auth_handler.changePasswordRequest'
       produces:
       - application/json
       responses:
@@ -1499,7 +1499,7 @@ paths:
         name: body
         required: true
         schema:
-          $ref: '#/definitions/github_com_jeogram_messenger_internal_modules_auth_handler.changePhoneRequest'
+          $ref: '#/definitions/modules_auth_handler.changePhoneRequest'
       produces:
       - application/json
       responses:
@@ -1522,7 +1522,7 @@ paths:
         name: body
         required: true
         schema:
-          $ref: '#/definitions/github_com_jeogram_messenger_internal_modules_auth_handler.changePhoneRequest'
+          $ref: '#/definitions/modules_auth_handler.changePhoneRequest'
       produces:
       - application/json
       responses:
@@ -1545,7 +1545,7 @@ paths:
         name: body
         required: true
         schema:
-          $ref: '#/definitions/github_com_jeogram_messenger_internal_modules_auth_handler.forgotPasswordRequest'
+          $ref: '#/definitions/modules_auth_handler.forgotPasswordRequest'
       produces:
       - application/json
       responses:
@@ -1671,7 +1671,7 @@ paths:
         name: body
         required: true
         schema:
-          $ref: '#/definitions/github_com_jeogram_messenger_internal_modules_auth_handler.otpRequest'
+          $ref: '#/definitions/modules_auth_handler.otpRequest'
       produces:
       - application/json
       responses:
@@ -1706,7 +1706,7 @@ paths:
         name: body
         required: true
         schema:
-          $ref: '#/definitions/github_com_jeogram_messenger_internal_modules_auth_handler.resetPasswordRequest'
+          $ref: '#/definitions/modules_auth_handler.resetPasswordRequest'
       produces:
       - application/json
       responses:
@@ -1741,7 +1741,7 @@ paths:
         name: body
         required: true
         schema:
-          $ref: '#/definitions/github_com_jeogram_messenger_internal_modules_auth_handler.verifyEmailRequest'
+          $ref: '#/definitions/modules_auth_handler.verifyEmailRequest'
       produces:
       - application/json
       responses:
@@ -1782,7 +1782,7 @@ paths:
         name: body
         required: true
         schema:
-          $ref: '#/definitions/github_com_jeogram_messenger_internal_modules_auth_handler.verifyOTPRequest'
+          $ref: '#/definitions/modules_auth_handler.verifyOTPRequest'
       produces:
       - application/json
       responses:
@@ -2188,7 +2188,7 @@ paths:
         name: body
         required: true
         schema:
-          $ref: '#/definitions/github_com_jeogram_messenger_internal_modules_calls_livekit.muteRequest'
+          $ref: '#/definitions/modules_calls_livekit.muteRequest'
       produces:
       - application/json
       responses:
@@ -2339,7 +2339,7 @@ paths:
         name: body
         required: true
         schema:
-          $ref: '#/definitions/github_com_jeogram_messenger_internal_modules_calls_livekit.startCallRequest'
+          $ref: '#/definitions/modules_calls_livekit.startCallRequest'
       produces:
       - application/json
       responses:
@@ -3640,7 +3640,7 @@ paths:
         name: body
         required: true
         schema:
-          $ref: '#/definitions/github_com_jeogram_messenger_internal_modules_message_handler.linkPreviewRequest'
+          $ref: '#/definitions/modules_message_handler.linkPreviewRequest'
       produces:
       - application/json
       responses:
@@ -5098,6 +5098,22 @@ paths:
       summary: Проголосовать в опросе
       tags:
       - polls
+  /recordings/{file}:
+    get:
+      parameters:
+      - description: имя файла записи (например jeogram_<call_id>.mp4)
+        in: path
+        name: file
+        required: true
+        type: string
+      produces:
+      - video/mp4
+      responses:
+        "200":
+          description: OK
+      summary: Получить запись звонка
+      tags:
+      - media
   /socket.io/:
     get:
       description: 'Тот же realtime-канал, что и `/ws`, но поверх протокола Socket.IO.

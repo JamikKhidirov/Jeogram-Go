@@ -37,18 +37,68 @@ services:
       retries: 10
 
   # SFU для аудио/видео-звонков (LiveKit). Ключи: devkey / secret.
+  # Redis нужен LiveKit для обмена RPC-командами с livekit-egress.
   livekit:
     image: livekit/livekit-server:latest
     container_name: jeogram-livekit
+    depends_on:
+      redis:
+        condition: service_healthy
     # --node-ip: IP хоста в локальной сети, чтобы ICE-кандидаты были доступны
     # клиентам с других устройств (телефоны/ноутбуки в той же Wi-Fi).
-    command: --dev --bind 0.0.0.0 --node-ip ${LAN_IP:-127.0.0.1}
+    command: --dev --bind 0.0.0.0 --node-ip ${LAN_IP:-127.0.0.1} --redis-host redis:6379
     ports:
-      - "7880:7880"     # HTTP + WebSocket-сигналинг (/rtc)
-      - "7881:7881"     # TCP-сигналинг
-      - "7882:7882/udp" # ICE/UDP (медиа)
+      - "7880:7880"      # HTTP + WebSocket-сигналинг (/rtc)
+      - "7881:7881"      # TCP-сигналинг
+      - "7882:7882/udp"  # ICE/UDP (медиа)
     environment:
       LIVEKIT_KEYS: "devkey: secret"
+
+  # One-shot init: Egress работает под непривилегированным пользователем egress
+  # и пишет записи в локальный /out (общий volume с app).
+  livekit-egress-init:
+    image: alpine:3.20
+    container_name: jeogram-livekit-egress-init
+    user: "0:0"
+    command: ["sh", "-c", "mkdir -p /out && chmod 0777 /out"]
+    volumes:
+      - recordings-data:/out
+    restart: "no"
+
+  # Сервер записи звонков (LiveKit Egress). Локальный output пишется в /out,
+  # app раздаёт файлы через GET /recordings/{file}.
+  livekit-egress:
+    image: livekit/egress:latest
+    container_name: jeogram-livekit-egress
+    depends_on:
+      redis:
+        condition: service_healthy
+      livekit:
+        condition: service_started
+      livekit-egress-init:
+        condition: service_completed_successfully
+    environment:
+      EGRESS_CONFIG_BODY: |
+        api_key: devkey
+        api_secret: secret
+        ws_url: ws://livekit:7880
+        insecure: true
+        health_port: 7981
+        redis:
+          address: redis:6379
+        logging:
+          level: info
+        session_limits:
+          file_output_max_duration: 2h
+    volumes:
+      - recordings-data:/out
+    shm_size: "1gb"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:7981/"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
 
   app:
     build:
@@ -99,6 +149,10 @@ services:
       METRICS_PATH: /metrics
       PUSH_ENABLED: "false"
       RTC_STUN_SERVERS: "stun:stun.l.google.com:19302"
+      # Запись звонков: LiveKit Egress пишет MP4 в общий volume /out,
+      # app раздаёт их по GET /recordings/{file} (см. livekit-egress).
+      RTC_RECORDING_ENABLED: "true"
+      RTC_RECORDING_DIR: "/out"
       LIVEKIT_ENABLED: "true"
       LIVEKIT_SERVER_URL: "http://livekit:7880"
       LIVEKIT_PUBLIC_URL: "ws://${LAN_IP:-localhost}:7880"
@@ -142,6 +196,7 @@ services:
       BOT_TOKEN_TTL: "${BOT_TOKEN_TTL:-8760h}"
     volumes:
       - uploads-data:/data/uploads
+      - recordings-data:/out
 
   # Опциональное S3-совместимое хранилище (MinIO). Включается профилем s3:
   #   docker compose --env-file .env -f deploy/docker-compose.lite.yml --profile s3 up -d
@@ -181,4 +236,5 @@ services:
 volumes:
   postgres-data:
   uploads-data:
+  recordings-data:
   minio-data:

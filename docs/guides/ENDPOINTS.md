@@ -3,7 +3,7 @@
 </p>
 # Каталог эндпоинтов Jeogram Messenger
 
-Актуальный каталог: **164 пути / 224 HTTP-операции** (+ WebSocket-маршруты и исходящие webhook-события).
+Актуальный каталог: **165 путей / 225 HTTP-операций** (+ WebSocket-маршруты и исходящие webhook-события).
 Источник истины — [Swagger](../swagger.json) (`/swagger/index.html`) и [docs/api/README.md](../api/README.md).
 Production-функции (TTL, опросы, каналы, боты, S3, FTS, партиции, реплики) описаны в [PRODUCTION.md](PRODUCTION.md).
 
@@ -224,6 +224,7 @@ Production-функции (TTL, опросы, каналы, боты, S3, FTS, �
 | GET | `/media/{id}/download` | Скачать файл по id |
 | GET | `/media/{id}/thumbnail` | Получить превью/миниатюру |
 | GET | `/media/{type}/{file}` | Отдать медиафайл |
+| GET | `/recordings/{file}` | Отдать запись звонка (MP4, Range) |
 
 ## notifications — Уведомления (6)
 

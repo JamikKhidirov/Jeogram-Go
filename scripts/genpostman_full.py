@@ -746,25 +746,31 @@ CURATED = {
         body={"kind": "audio", "muted": True}),
     ("POST", "/calls/livekit/{id}/record/start"): dict(
         name="LiveKit: начать запись комнаты",
-        desc="Требует запущенного LiveKit Egress. Если Egress не подключён — 503 "
-             "recording_unavailable (в lite-стеке Egress отсутствует); прочая ошибка "
-             "LiveKit — 502 livekit_error; завершённый/неактивный звонок — 409 "
+        desc="Запускает RoomCompositeEgress (layout speaker, MP4 в /out/<room>.mp4). "
+             "В lite- и full-стеке livekit-egress подключён к LiveKit и Redis. "
+             "Если Egress недоступен — 503 recording_unavailable; прочая ошибка "
+             "LiveKit/Egress — 502 livekit_error; неактивный звонок — 409 "
              "call_not_active. При успехе call.recording=true.",
         path_params={"id": "{{call_id}}"}),
     ("POST", "/calls/livekit/{id}/record/stop"): dict(
         name="LiveKit: остановить запись",
-        desc="Останавливает Egress-запись (503 recording_unavailable без Egress, "
-             "502 livekit_error при прочих ошибках, 409 call_not_active для "
-             "завершённого звонка). Сохраняет recording=false, recording_url и recorded_at.",
+        desc="Останавливает Egress-запись (StopEgress) и ждёт готовности файла "
+             "(ListEgress). Ошибки: 503 recording_unavailable без Egress, "
+             "502 livekit_error (включая EGRESS_FAILED/EGRESS_ABORTED), "
+             "409 call_not_active для завершённого звонка. Сохраняет recording=false, "
+             "recording_url (<PUBLIC_BASE_URL>/recordings/<file>.mp4 для локального "
+             "output) и recorded_at; возвращает {status, recording_url}.",
         path_params={"id": "{{call_id}}"}),
     ("GET", "/calls/livekit/{id}/recording"): dict(
         name="LiveKit: ссылка на запись",
-        desc="Возвращает {call_id, recording, recording_url, recorded_at}.",
+        desc="Возвращает {call_id, recording, recording_url, recorded_at}. "
+             "Локальный файл доступен публично по GET {{base_url}}/recordings/<file>.mp4 "
+             "(поддерживает Range/206).",
         path_params={"id": "{{call_id}}"}),
     ("GET", "/calls/livekit/ice-servers"): dict(
         name="LiveKit: ICE + client_url",
         desc="Ответ: {ice_servers (STUN/TURN), client_url (нормализован до ws:// или wss://), "
-             "recording_enabled}. client_url — адрес LiveKit для подключения клиента."),
+             "recording_enabled (RTC_RECORDING_ENABLED)}. client_url — адрес LiveKit для подключения клиента."),
     ("POST", "/calls/livekit/{id}/end"): dict(
         name="Завершить/отклонить LiveKit-звонок",
         desc="Доступно любому участнику чата. Не-инициатор → reason:\"declined\"; повторный "

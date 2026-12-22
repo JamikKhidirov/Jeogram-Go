@@ -79,15 +79,34 @@
 
 ### Запись
 
-- `POST /calls/livekit/{id}/record/start` — запустить серверную Egress-запись комнаты
-  (`recording: true`). Если LiveKit Egress не подключён (например, lite-стек без сервиса
-  `livekit-egress`) → `503 recording_unavailable`; прочая ошибка LiveKit →
-  `502 livekit_error`; неактивный/завершённый звонок → `409 call_not_active`.
-- `POST /calls/livekit/{id}/record/stop` — остановить запись, сохранить `recording: false`,
-  `recording_url` и `recorded_at`. Ошибки те же: `503` без Egress, `502` при прочих
-  ошибках LiveKit, `409 call_not_active`.
+В Docker-стеке (и lite, и full) поднимаются сервисы `livekit-egress` (LiveKit
+Egress) и one-shot `livekit-egress-init`. Egress подключается к LiveKit и Redis,
+пишет MP4-запись комнаты в локальный `/out` общего volume `recordings-data`,
+а `app` раздаёт файлы по публичному `GET /recordings/{file}` (Range-запросы
+поддерживаются). Включение: `RTC_RECORDING_ENABLED=true`,
+`RTC_RECORDING_DIR=/out`. Требуется общий Redis у LiveKit (`--redis-host redis:6379`)
+и Egress (`redis.address: redis:6379`); адрес LiveKit для Egress — `ws://livekit:7880`.
+
+- `POST /calls/livekit/{id}/record/start` — запустить серверную Egress-запись комнаты:
+  `RoomCompositeEgress` (`layout: speaker`, MP4 `file_outputs` в
+  `<RTC_RECORDING_DIR>/<room_name>.mp4`). Возвращает `{ "status": "recording_started" }`,
+  сохраняет `call.recording = true`. Если LiveKit не смог стартовать Egress
+  (например, Egress не развёрнут или не подключён к Redis) → `503 recording_unavailable`;
+  прочая ошибка LiveKit/Egress → `502 livekit_error`; неактивный/завершённый
+  звонок → `409 call_not_active`.
+- `POST /calls/livekit/{id}/record/stop` — остановить запись (`StopEgress`),
+  дождаться готовности файла (опрос `ListEgress` до 20 с), сохранить
+  `recording: false`, `recording_url` (ссылка вида
+  `<PUBLIC_BASE_URL>/recordings/<файл>.mp4` для локального output или
+  исходный HTTP(S)-URL для внешнего хранилища) и `recorded_at`. Возвращает
+  `{ "status": "recording_stopped", "recording_url": "..." }`. Ошибки те же:
+  `503 recording_unavailable`, `502 livekit_error` (включая неудачный статус
+  Egress `EGRESS_FAILED`/`EGRESS_ABORTED`), `409 call_not_active`.
 - `GET /calls/livekit/{id}/recording` — получить
   `{ call_id, recording, recording_url, recorded_at }`.
+- `GET /recordings/{file}` — публичная раздача готового MP4 из
+  `RTC_RECORDING_DIR` (`Content-Type: video/mp4`, `Range` → `206`); выход за
+  пределы каталога и отсутствующие файлы → `404 not_found`.
 
 ### Комнаты и ICE
 
@@ -98,7 +117,7 @@
 {
   "ice_servers": [ { "urls": "stun:stun.l.google.com:19302" } ],
   "client_url": "ws://192.168.31.15:7880",
-  "recording_enabled": false
+  "recording_enabled": true
 }
 ```
 

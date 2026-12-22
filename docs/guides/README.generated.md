@@ -122,7 +122,7 @@ Redis + LiveKit; `start.cmd -Mode full` — полный стек, `stop.cmd` �
 - E2EE: prekey-бандлы и шифротекст на сервере
 
 **📞 Звонки и уведомления**
-- LiveKit: аудио/видео, группы до 50, запись (`503 recording_unavailable` без Egress), корректные токены (`roomJoin`, `room`, `canPublish`, `canSubscribe`, `canPublishData`), best-effort mute (`MutePublishedTrack`), `409 call_not_active`, `client_url` нормализуется до `ws://`/`wss://`
+- LiveKit: аудио/видео, группы до 50, запись через Egress (`livekit-egress` → MP4 → `GET /recordings/{file}`, `503 recording_unavailable` при недоступном Egress), корректные токены (`roomJoin`, `room`, `canPublish`, `canSubscribe`, `canPublishData`), best-effort mute (`MutePublishedTrack`), `409 call_not_active`, `client_url` нормализуется до `ws://`/`wss://`
 - WebRTC-сигналинг `WS /calls/ws`, STUN/TURN, завершение/отклонение любым участником
 - cleanup зависших звонков (`RTC_CALL_STALE_TTL`), `GET /calls/active` только активные
 - push APNs/FCM + in-app лента, webhook-события, необязательный поиск GIF (Tenor)

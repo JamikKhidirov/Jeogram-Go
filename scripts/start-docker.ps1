@@ -10,7 +10,7 @@
 # What it does:
 #   1. Starts Docker Desktop if the engine is not running.
 #   2. Builds the jeogram-api:latest image.
-#   3. Runs docker compose up -d (postgres, redis, livekit, app).
+#   3. Runs docker compose up -d (postgres, redis, livekit, livekit-egress, app).
 #   4. Waits until /health returns 200 and prints the container table.
 #   5. Opens Swagger UI in the browser.
 
@@ -103,7 +103,8 @@ if (-not $appRunning) {
 }
 
 if ($Mode -eq "lite") {
-    Write-Host "Стек: lite (postgres, redis, livekit, app) — без Kafka и мониторинга." -ForegroundColor Gray
+    Write-Host "Стек: lite (postgres, redis, livekit, livekit-egress, app) — без Kafka и мониторинга." -ForegroundColor Gray
+    Write-Host "      Серверная запись звонков включена; первый запуск скачивает livekit/egress (~1.2 ГБ)." -ForegroundColor Gray
 } elseif ($Infra) {
     Write-Host "Стек: full + infra (kafka, prometheus, grafana, pgadmin)." -ForegroundColor Gray
     try {
@@ -114,7 +115,8 @@ if ($Mode -eq "lite") {
         }
     } catch {}
 } else {
-    Write-Host "Стек: full (postgres, redis, livekit, app) из deploy/docker-compose.yml." -ForegroundColor Gray
+    Write-Host "Стек: full (postgres, redis, livekit, livekit-egress, app) из deploy/docker-compose.yml." -ForegroundColor Gray
+    Write-Host "      Серверная запись звонков включена; первый запуск скачивает livekit/egress (~1.2 ГБ)." -ForegroundColor Gray
     Write-Host "Kafka/Prometheus/Grafana/pgAdmin: start.cmd -Mode full -Infra" -ForegroundColor Gray
 }
 
@@ -200,7 +202,8 @@ Write-Host "  Swagger:   $public/swagger/index.html"
 Write-Host "  Health:    $public/health"
 Write-Host "  WebSocket: $wsBase/ws?token=<access_token>"
 Write-Host ""
-Write-Host "  Контейнеры: jeogram-app, jeogram-postgres, jeogram-redis, jeogram-livekit"
+Write-Host "  Записи:    $public/recordings/<файл>.mp4"
+Write-Host "  Контейнеры: jeogram-app, jeogram-postgres, jeogram-redis, jeogram-livekit, jeogram-livekit-egress"
 Write-Host "  Логи:       docker compose logs -f app"
 Write-Host "  Остановка:  stop.cmd"
 Write-Host "------------------------------------------------------------" -ForegroundColor Green

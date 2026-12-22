@@ -2674,6 +2674,26 @@
             "url": "{{base_url}}/media/{{media_id}}",
             "description": ""
           }
+        },
+        {
+          "name": "GET /recordings/{file} — Получить запись звонка",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}",
+                "type": "text"
+              }
+            ],
+            "url": "{{base_url}}/recordings/{{file}}",
+            "description": ""
+          }
         }
       ]
     },
@@ -3322,7 +3342,7 @@
               }
             ],
             "url": "{{base_url}}/calls/livekit/{{call_id}}/record/start",
-            "description": "Требует запущенного LiveKit Egress. Если Egress не подключён — 503 recording_unavailable (в lite-стеке Egress отсутствует); прочая ошибка LiveKit — 502 livekit_error; завершённый/неактивный звонок — 409 call_not_active. При успехе call.recording=true."
+            "description": "Запускает RoomCompositeEgress (layout speaker, MP4 в /out/<room>.mp4). В lite- и full-стеке livekit-egress подключён к LiveKit и Redis. Если Egress недоступен — 503 recording_unavailable; прочая ошибка LiveKit/Egress — 502 livekit_error; неактивный звонок — 409 call_not_active. При успехе call.recording=true."
           }
         },
         {
@@ -3342,7 +3362,7 @@
               }
             ],
             "url": "{{base_url}}/calls/livekit/{{call_id}}/record/stop",
-            "description": "Останавливает Egress-запись (503 recording_unavailable без Egress, 502 livekit_error при прочих ошибках, 409 call_not_active для завершённого звонка). Сохраняет recording=false, recording_url и recorded_at."
+            "description": "Останавливает Egress-запись (StopEgress) и ждёт готовности файла (ListEgress). Ошибки: 503 recording_unavailable без Egress, 502 livekit_error (включая EGRESS_FAILED/EGRESS_ABORTED), 409 call_not_active для завершённого звонка. Сохраняет recording=false, recording_url (<PUBLIC_BASE_URL>/recordings/<file>.mp4 для локального output) и recorded_at; возвращает {status, recording_url}."
           }
         },
         {
@@ -3362,7 +3382,7 @@
               }
             ],
             "url": "{{base_url}}/calls/livekit/{{call_id}}/recording",
-            "description": "Возвращает {call_id, recording, recording_url, recorded_at}."
+            "description": "Возвращает {call_id, recording, recording_url, recorded_at}. Локальный файл доступен публично по GET {{base_url}}/recordings/<file>.mp4 (поддерживает Range/206)."
           }
         },
         {
@@ -3382,7 +3402,7 @@
               }
             ],
             "url": "{{base_url}}/calls/livekit/ice-servers",
-            "description": "Ответ: {ice_servers (STUN/TURN), client_url (нормализован до ws:// или wss://), recording_enabled}. client_url — адрес LiveKit для подключения клиента."
+            "description": "Ответ: {ice_servers (STUN/TURN), client_url (нормализован до ws:// или wss://), recording_enabled (RTC_RECORDING_ENABLED)}. client_url — адрес LiveKit для подключения клиента."
           }
         },
         {

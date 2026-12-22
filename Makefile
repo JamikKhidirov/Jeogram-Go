@@ -33,7 +33,7 @@ realtime-test:
 docker-up:
 	docker compose --env-file .env -f deploy/docker-compose.yml up --build -d
 
-# Облегчённый стек (postgres + redis + livekit + app) — для машин с 4-8 ГБ RAM.
+# Облегчённый стек (postgres + redis + livekit + egress + app) — без Kafka/мониторинга.
 docker-up-lite:
 	docker compose --env-file .env -f deploy/docker-compose.lite.yml up --build -d
 

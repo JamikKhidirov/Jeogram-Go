@@ -240,6 +240,7 @@ func New(cfg *config.Config, db *gorm.DB, redis *cache.Redis, producer *events.P
 			log.Warn().Err(err).Msg("livekit init failed; falling back to WebRTC-only mode")
 		} else {
 			livekitSvc.SetBroadcaster(broadcaster)
+			livekitSvc.SetPublicBaseURL(cfg.PublicBase())
 			livekitH = livekitsvc.NewHandler(livekitSvc, jwtSvc, redis, hub)
 		}
 	}
@@ -378,6 +379,7 @@ func (s *Server) Router() *chi.Mux {
 	chatH := chathandler.NewChatHandler(s.chatSvc, s.jwt)
 	msgH := messagehandler.NewMessageHandler(s.msgSvc, s.jwt)
 	mediaH := mediahandler.NewMediaHandler(s.mediaSvc, s.jwt)
+	mediaH.SetRecordingsDir(s.cfg.RTC.RecordingDir)
 	notifH := notificationhandler.NewNotificationHandler(s.notifSvc, s.jwt)
 	callH := callhandler.NewCallsHandler(s.callSvc, s.chatRepo(), s.broadcaster, s.jwt)
 	contactH := contacthandler.NewContactHandler(s.contactSvc, s.jwt)
