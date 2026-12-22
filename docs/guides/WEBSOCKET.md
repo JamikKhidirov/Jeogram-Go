@@ -181,11 +181,13 @@ ws.on("message", (data) => {
 | `message.reaction` | Реакция добавлена/убрана | `{ chat_id, message_id, emoji, user_id, action: "add"\|"remove", reactions: [...] }` |
 | `message.pinned` / `message.unpinned` | Сообщение закреплено/откреплено | `{ chat_id, message_id, user_id, pinned }` |
 | `message.typing` | Кто-то печатает в чате | `{ chat_id, user_id, typing: true }` |
+| `message.recording` | Кто-то записывает аудио/видео в чате | `{ chat_id, user_id, recording: true\|false, type: "audio"\|"video" }` |
 | `call.started` | Начат аудио/видео звонок (LiveKit или WebRTC) | `{ call, call_id, chat_id, initiator, initiator_id, room_name? }` (`room_name` — для LiveKit) |
 | `call.joined` | Участник присоединился к звонку | `{ call_id, user_id }` |
 | `call.signal` | WebRTC/SDP сигнал звонка | `{ from, type, chat_id, data }` |
 | `call.ended` | Звонок завершён/отклонён/истёк по TTL | `{ call_id, chat_id, status, ended_by, reason, ended_at? }` |
 | `call.participant_muted` | Участник отключил микрофон/камеру | `{ call_id, user_id, kind, muted }` |
+| `message.recording` | Кто-то записывает аудио/видео в чате | `{ chat_id, user_id, recording: true\|false, type: "audio"\|"video" }` |
 | `notification` | Новое in-app уведомление | `Notification` объект |
 | `presence` | Изменение онлайн-присутствия | `{ user_id, online, last_seen_at }` (`last_seen_at: null` при online; скрывается при `invisible`/`online_visible=false`) |
 | `user.status` | Смена статуса (`POST /user/status`) или присутствия (presence-hook) | `{ user_id, status?, online, last_seen_at }` (`status` есть только у `POST /user/status`: `online\|dnd\|invisible`) |
@@ -208,6 +210,7 @@ ws.on("message", (data) => {
 | Действие | HTTP-запрос | Событие в `/ws` |
 |----------|-------------|-----------------|
 | «Печатает…» | `POST /chats/{chat_id}/typing` | `message.typing` |
+| «Записывает аудио/видео» | `POST /chats/{chat_id}/recording` (`{ "recording": true\|false, "type": "audio"\|"video" }`, тело необязательно) | `message.recording` |
 | Отметить прочитанным | `POST /chats/{chat_id}/read` или `POST /messages/{id}/read` | `message.read` |
 | Отправить сообщение | `POST /messages` / `POST /chats/{chat_id}/messages` | `message.new` |
 | Редактировать сообщение | `PUT /messages/{id}` | `message.edited` |
@@ -335,8 +338,15 @@ ws.on("message", (data) => {
 ### Присоединение к звонку
 
 1. Клиент вызывает `POST /calls/livekit/{id}/join` или `GET /calls/livekit/{id}/token`
-2. Сервер возвращает LiveKit JWT-токен и имя комнаты
-3. Клиент подключается к LiveKit комнате для аудио/видео связи
+2. Сервер возвращает LiveKit JWT-токен, имя комнаты и `client_url`
+   (`{ token, room_name, client_url }`). Токен содержит `sub=<user_id>` и видеогранты
+   `roomJoin: true`, `room: "<room_name>"`, `canPublish: true`, `canSubscribe: true`,
+   `canPublishData: true` (внутри claim `video`) — такой токен принимает
+   `GET /rtc/validate` самого LiveKit.
+3. Клиент подключается к `ws://<livekit_host>/rtc?access_token=<token>&autoSubscribe=1`
+   (адрес берётся из `client_url`).
+4. Если звонок уже завершён/неактивен, `join` и `token` возвращают `409 call_not_active`;
+   чужой чат — `403`, несуществующий звонок — `404`.
 
 ### Завершение и отклонение звонка
 
@@ -363,8 +373,51 @@ ws.on("message", (data) => {
 
 ### Мьют микрофона/камеры
 
-1. Клиент вызывает `POST /calls/livekit/{id}/mute` с `{ "kind": "audio|video", "muted": true }`
-2. Через WebSocket рассылается `call.participant_muted`
+1. Клиент вызывает `POST /calls/livekit/{id}/mute` с
+   `{ "kind": "audio|video", "muted": true }` (опционально `track_sid` для конкретного трека)
+2. Сервер best-effort вызывает LiveKit `MutePublishedTrack` для треков участника
+   подходящего `kind` (или `track_sid`); если трек/комната ещё не найдены — это не ошибка.
+3. Через WebSocket/Socket.IO рассылается `call.participant_muted`
+   `{ call_id, user_id, kind, muted }`
+
+### Запись звонка (LiveKit Egress)
+
+1. `POST /calls/livekit/{id}/record/start` запускает Egress-запись комнаты
+   (`call.recording = true`). Если LiveKit Egress не подключён (например, lite-стек без
+   сервиса `livekit-egress`) — ответ `503 recording_unavailable` с пояснением; прочая
+   ошибка LiveKit — `502 livekit_error`.
+2. `POST /calls/livekit/{id}/record/stop` останавливает запись и сохраняет
+   `recording: false`, `recording_url`, `recorded_at` в звонке. Ошибки те же: `503`
+   без Egress, `502` при прочих ошибках LiveKit.
+3. `GET /calls/livekit/{id}/recording` возвращает
+   `{ call_id, recording, recording_url, recorded_at }`.
+4. Для завершённого/неактивного звонка `record/start` и `record/stop` возвращают
+   `409 call_not_active`.
+
+### Индикатор записи аудио/видео в чате
+
+Клиент отправляет `POST /chats/{chat_id}/recording`:
+
+```json
+{ "recording": true, "type": "video" }
+```
+
+- Тело необязательно: по умолчанию `recording: true`, `type: "audio"`.
+- Допустимые `type`: `"audio"` и `"video"`; иное значение → `422 validation_error`.
+- Не участник чата → `403`.
+- Остальные участники чата получают `message.recording`:
+
+```json
+{
+  "type": "message.recording",
+  "payload": {
+    "chat_id": "<uuid>",
+    "user_id": "<uuid>",
+    "recording": true,
+    "type": "video"
+  }
+}
+```
 
 ---
 
@@ -530,6 +583,12 @@ ws://{{livekit_host}}/rtc?access_token=<livekit_token>&autoSubscribe=1
 до `ws://` или `wss://`; тот же адрес отдаёт `GET /calls/livekit/ice-servers`
 вместе с `ice_servers` и `recording_enabled`. В Postman это запросы в папке
 `11. Calls LiveKit` и WebSocket `LiveKit /rtc` в папке `12. Realtime`.
+
+Токен доступа содержит `sub=<user_id>` и видеогранты `roomJoin`, `room=<room_name>`,
+`canPublish`, `canSubscribe`, `canPublishData` внутри claim `video`; его можно
+проверить запросом `GET http://<livekit_host>:7880/rtc/validate?access_token=<token>`
+(ответ `200 success`). Завершённый/неактивный звонок не выдаёт токен (`409
+call_not_active`), чужой чат — `403`, отсутствующий звонок — `404`.
 
 ---
 

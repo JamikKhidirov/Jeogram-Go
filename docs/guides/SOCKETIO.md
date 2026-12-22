@@ -71,6 +71,7 @@ const socket = io("http://localhost:8080/socket.io", {
 socket.on("connect", () => console.log("connected", socket.id));
 socket.on("message.new", (msg) => console.log("новое сообщение", msg));
 socket.on("message.typing", (p) => console.log("печатает", p));
+socket.on("message.recording", (p) => console.log("записывает", p));
 socket.on("call.started", (call) => console.log("звонок", call));
 ```
 
@@ -99,7 +100,7 @@ socket.on("call.started", (call) => console.log("звонок", call));
   `chat.archived`, `chat.unarchived`.
 - **Сообщения**: `message.new`, `message.edited`, `message.deleted`,
   `message.deleted_for_all`, `message.read`, `message.reaction`,
-  `message.pinned`, `message.unpinned`, `message.typing`.
+  `message.pinned`, `message.unpinned`, `message.typing`, `message.recording`.
 - **Звонки**: `call.started`, `call.joined`, `call.signal`,
   `call.participant_muted`, `call.ended`.
 - **Прочее**: `notification`, `presence`, `user.status`, `admin.broadcast`,

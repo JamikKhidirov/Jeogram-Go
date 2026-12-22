@@ -72,6 +72,7 @@ npm install socket.io-client@2.3.1
 | `message.reaction` | Реакция добавлена/убрана (`action: add|remove`, `reactions`) | WebSocket + Socket.IO | ❌ |
 | `message.pinned` / `message.unpinned` | Закреп/откреп сообщения | WebSocket + Socket.IO | ❌ |
 | `message.typing` | Индикатор печати | WebSocket + Socket.IO | ❌ |
+| `message.recording` | Индикатор записи аудио/видео (`recording`, `type: audio|video`) | WebSocket + Socket.IO | ❌ |
 | `call.started` | Начат звонок (`call`, `call_id`, `chat_id`, `initiator`, `initiator_id`, `room_name`) | WebSocket + Socket.IO | ✅ FCM + APNs |
 | `call.joined` | Участник присоединился | WebSocket + Socket.IO | ❌ |
 | `call.signal` | WebRTC/SDP сигнал | WebSocket + Socket.IO | ❌ |
@@ -105,10 +106,10 @@ npm install socket.io-client@2.3.1
 - `POST /calls/livekit/{id}/decline` — отклонить/завершить звонок (алиас `/end`)
 - `POST /calls/livekit/{id}/join` — присоединиться к групповому звонку (`token`, `room_name`, `client_url`)
 - `GET /calls/livekit/{id}/token` — получить LiveKit JWT-токен
-- `POST /calls/livekit/{id}/mute` — мьют микрофона/камеры
-- `POST /calls/livekit/{id}/record/start` — запустить запись
-- `POST /calls/livekit/{id}/record/stop` — остановить запись
-- `GET /calls/livekit/{id}/recording` — получить ссылку на запись
+- `POST /calls/livekit/{id}/mute` — мьют микрофона/камеры (`kind`, `muted`, опционально `track_sid`; best-effort forwarding в LiveKit)
+- `POST /calls/livekit/{id}/record/start` — запустить запись (без Egress → `503 recording_unavailable`, неактивный звонок → `409 call_not_active`)
+- `POST /calls/livekit/{id}/record/stop` — остановить запись (те же ошибки; сохраняет `recording`, `recording_url`, `recorded_at`)
+- `GET /calls/livekit/{id}/recording` — получить `{ call_id, recording, recording_url, recorded_at }`
 - `GET /calls/livekit/rooms` — список активных комнат
 - `GET /calls/livekit/ice-servers` — ICE-серверы + `client_url` (`ws://`/`wss://`) + `recording_enabled`
 

@@ -12,9 +12,12 @@
 
 `POST /calls/livekit/start` — создать LiveKit комнату и начать звонок:
 `{ "chat_id": "uuid", "type": "audio" | "video", "group": false }`.
-Возвращает `{ call, room_name }`. Имя комнаты — `jeogram_<call_id>`
-(префикс настраивается `LIVEKIT_ROOM_PREFIX`). При `group: true` — групповой режим
-до 50 участников. Всем участникам чата (включая инициатора) рассылается `call.started`:
+Возвращает `{ call, room_name, client_url }` (`client_url` нормализуется до `ws://`
+или `wss://`). Имя комнаты — `jeogram_<call_id>` (префикс настраивается
+`LIVEKIT_ROOM_PREFIX`). При `group: true` — групповой режим до 50 участников. Если
+создать комнату LiveKit не удалось, звонок закрывается (`status: ended`,
+`reason: livekit_error`), а запрос возвращает `502 livekit_unavailable`.
+Всем участникам чата (включая инициатора) рассылается `call.started`:
 
 ```json
 {
@@ -37,11 +40,22 @@
   `reason: "declined"`. Повторный вызов идемпотентен (`200`). Комната LiveKit удаляется
   (best-effort), звонок переходит в `status: "ended"` с `ended_at`.
 - `POST /calls/livekit/{id}/decline` — алиас `/end` (отклонить/завершить звонок).
-- `POST /calls/livekit/{id}/join` — присоединиться к групповому звонку, получить
-  `token`, `room_name` и `client_url`.
-- `GET /calls/livekit/{id}/token` — получить JWT-токен для входа в LiveKit комнату.
+- `POST /calls/livekit/{id}/join` — присоединиться к звонку, получить
+  `{ token, room_name, client_url }`. Токен содержит `sub=<user_id>` и видеогранты
+  `roomJoin: true`, `room: "<room_name>"`, `canPublish: true`, `canSubscribe: true`,
+  `canPublishData: true` (внутри claim `video`); проверяется LiveKit
+  `GET /rtc/validate?access_token=<token>` (`200 success`).
+- `GET /calls/livekit/{id}/token` — получить JWT-токен для входа в LiveKit комнату
+  (то же, что join, но без регистрации участника).
 - `GET /calls/livekit/{id}/participants` — список участников LiveKit комнаты.
-- `POST /calls/livekit/{id}/mute` — мьют микрофона/камеры: `{ "kind": "audio" | "video", "muted": true }`.
+- `POST /calls/livekit/{id}/mute` — мьют микрофона/камеры:
+  `{ "kind": "audio" | "video", "muted": true, "track_sid": "опционально" }`.
+  Сервер best-effort вызывает LiveKit `MutePublishedTrack` для треков участника
+  подходящего `kind` (или указанного `track_sid`); отсутствие трека/комнаты не ошибка.
+  Рассылает `call.participant_muted { call_id, user_id, kind, muted }`.
+
+Для завершённого/неактивного звонка `join`, `token`, `record/start` и `record/stop`
+возвращают `409 call_not_active`. Несуществующий звонок → `404`, чужой чат → `403`.
 
 При завершении/отклонении/истечении TTL всем участникам чата рассылается `call.ended`:
 
@@ -65,9 +79,15 @@
 
 ### Запись
 
-- `POST /calls/livekit/{id}/record/start` — запустить серверную запись комнаты.
-- `POST /calls/livekit/{id}/record/stop` — остановить запись, получить `recording_url`.
-- `GET /calls/livekit/{id}/recording` — получить ссылку на запись.
+- `POST /calls/livekit/{id}/record/start` — запустить серверную Egress-запись комнаты
+  (`recording: true`). Если LiveKit Egress не подключён (например, lite-стек без сервиса
+  `livekit-egress`) → `503 recording_unavailable`; прочая ошибка LiveKit →
+  `502 livekit_error`; неактивный/завершённый звонок → `409 call_not_active`.
+- `POST /calls/livekit/{id}/record/stop` — остановить запись, сохранить `recording: false`,
+  `recording_url` и `recorded_at`. Ошибки те же: `503` без Egress, `502` при прочих
+  ошибках LiveKit, `409 call_not_active`.
+- `GET /calls/livekit/{id}/recording` — получить
+  `{ call_id, recording, recording_url, recorded_at }`.
 
 ### Комнаты и ICE
 

@@ -3,7 +3,7 @@
 </p>
 # Каталог эндпоинтов Jeogram Messenger
 
-Актуальный каталог: **163 пути / 223 HTTP-операции** (+ WebSocket-маршруты и исходящие webhook-события).
+Актуальный каталог: **164 пути / 224 HTTP-операции** (+ WebSocket-маршруты и исходящие webhook-события).
 Источник истины — [Swagger](../swagger.json) (`/swagger/index.html`) и [docs/api/README.md](../api/README.md).
 Production-функции (TTL, опросы, каналы, боты, S3, FTS, партиции, реплики) описаны в [PRODUCTION.md](PRODUCTION.md).
 
@@ -146,7 +146,7 @@ Production-функции (TTL, опросы, каналы, боты, S3, FTS, �
 | DELETE | `/chats/{chat_id}/pin` | Открепить чат |
 | POST | `/chats/{chat_id}/transfer-owner` | Передать права владельца |
 
-## messages — Сообщения (22)
+## messages — Сообщения (23)
 
 | Метод | Путь | Описание |
 |--------|------|----------|
@@ -160,7 +160,8 @@ Production-функции (TTL, опросы, каналы, боты, S3, FTS, �
 | DELETE | `/chats/{chat_id}/pin/{message_id}` | Открепить сообщение |
 | GET | `/chats/{chat_id}/pinned` | Закреплённые сообщения чата |
 | POST | `/chats/{chat_id}/read` | Отметить прочитанным |
-| POST | `/chats/{chat_id}/typing` | Индикатор печати |
+| POST | `/chats/{chat_id}/recording` | Индикатор записи аудио/видео (message.recording) |
+| POST | `/chats/{chat_id}/typing` | Индикатор печати (message.typing) |
 | GET | `/chats/{chat_id}/unread` | Непрочитанные (счётчик) |
 | POST | `/messages` | Отправить сообщение |
 | GET | `/messages/search` | Глобальный поиск сообщений |

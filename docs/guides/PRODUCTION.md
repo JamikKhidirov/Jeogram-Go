@@ -396,5 +396,33 @@ go test ./...
 полнотекстовый поиск, TTL-сообщения (удаление воркером), опросы, превью
 ссылок и SSRF-защита, загрузка изображения с удалением EXIF и миниатюрой,
 каналы и права публикации, боты (создание/ротация/запрет управления ботами
-ботом/webhook с HMAC), S3/MinIO-загрузка с автосозданием bucket, а также
-чтение с потоковой реплики PostgreSQL.
+ботом/webhook с HMAC), S3/MinIO-загрузка с автосозданием bucket, чтение с
+потоковой реплики PostgreSQL, индикаторы `message.typing`/`message.recording`
+(WS + Socket.IO, дефолты, 422/403), а также LiveKit: создание комнаты,
+список комнат, выдача клиентского токена (гранты `roomJoin`, `room`,
+`canPublish`, `canSubscribe`, `canPublishData`, проверка `/rtc/validate`),
+участники, best-effort mute, `503 recording_unavailable` без Egress,
+`409 call_not_active` для завершённого звонка, удаление комнаты и идемпотентное
+завершение звонка.
+
+### LiveKit: что именно проверяется
+
+- `POST /calls/livekit/start` создаёт звонок и комнату `jeogram_<call_id>`;
+  при ошибке создания комнаты звонок закрывается с `reason: livekit_error`.
+- `POST /calls/livekit/{id}/join` и `GET /calls/livekit/{id}/token` выдают JWT
+  с `sub=<user_id>` и видеогрантами `roomJoin`, `room`, `canPublish`,
+  `canSubscribe`, `canPublishData` внутри claim `video`. Токен должен проходить
+  `GET http://localhost:7880/rtc/validate?access_token=<token>` (`200 success`).
+- Для завершённого/неактивного звонка `join`, `token`, `record/start`,
+  `record/stop` возвращают `409 call_not_active`; чужой чат — `403`, нет
+  звонка — `404`.
+- `POST /calls/livekit/{id}/mute` best-effort вызывает LiveKit
+  `MutePublishedTrack` (по `kind` или `track_sid`) и рассылает
+  `call.participant_muted` через WebSocket и Socket.IO.
+- `record/start` и `record/stop` без подключённого LiveKit Egress (lite-стек)
+  возвращают `503 recording_unavailable` с понятным пояснением; прочая ошибка
+  LiveKit — `502 livekit_error`. `record/stop` сохраняет `recording: false`,
+  `recording_url`, `recorded_at`; `GET .../recording` отдаёт
+  `{ call_id, recording, recording_url, recorded_at }`.
+- `GET /calls/livekit/rooms` отражает созданную комнату, а после `/end`
+  комната удаляется.

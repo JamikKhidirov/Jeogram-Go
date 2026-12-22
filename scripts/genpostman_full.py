@@ -574,8 +574,18 @@ CURATED = {
         query=[("q", "Привет")]),
     ("POST", "/chats/{chat_id}/typing"): dict(
         name="Сообщить «печатает…»",
-        desc="HTTP-триггер: клиенты чата получают WebSocket-событие message.typing.",
+        desc="HTTP-триггер: другие участники чата получают WebSocket/Socket.IO-событие "
+             "message.typing {chat_id, user_id, typing:true}. Не участник чата → 403.",
         path_params={"chat_id": "{{chat_id}}"}),
+    ("POST", "/chats/{chat_id}/recording"): dict(
+        name="Сообщить «записывает аудио/видео»",
+        desc="HTTP-триггер индикатора записи: другие участники чата получают "
+             "WebSocket/Socket.IO-событие message.recording "
+             "{chat_id, user_id, recording, type}. Тело необязательно: recording "
+             "(по умолчанию true), type — audio|video (по умолчанию audio). "
+             "Неверный type → 422 validation_error, не участник чата → 403.",
+        path_params={"chat_id": "{{chat_id}}"},
+        body={"recording": True, "type": "audio"}),
 
     # ---------------- Media ----------------
     ("POST", "/media/upload"): dict(
@@ -698,19 +708,25 @@ CURATED = {
         desc="Создаёт звонок и комнату LiveKit (room_name = jeogram_<call_id>).\n"
              "Ответ: {call, room_name, client_url}. client_url всегда нормализуется до "
              "ws:// или wss://. Рассылает call.started {call, call_id, chat_id, initiator, "
-             "initiator_id, room_name} всем участникам чата.",
+             "initiator_id, room_name} всем участникам чата. Если создать комнату LiveKit "
+             "не удалось — звонок закрывается (status:ended, reason:livekit_error), ответ 502.",
         body={"chat_id": "{{chat_id}}", "type": "video", "group": False},
         capture=CAPTURE_LIVEKIT_CALL),
     ("POST", "/calls/livekit/{id}/join"): dict(
         name="Присоединиться к LiveKit-звонку (получить токен)",
         desc="Возвращает {token, room_name, client_url}. Токен кладётся в livekit_token — "
-             "его использует WebSocket-запрос «LiveKit /rtc».",
+             "его использует WebSocket-запрос «LiveKit /rtc». Видеогранты токена: "
+             "roomJoin, room=<room_name>, canPublish, canSubscribe, canPublishData "
+             "(внутри video-claim), sub=<user_id>; такой токен принимается LiveKit "
+             "/rtc/validate. Завершённый/неактивный звонок → 409 call_not_active, "
+             "чужой чат → 403, нет звонка → 404.",
         path_params={"id": "{{call_id}}"},
         body={},
         capture=CAPTURE_LIVEKIT_TOKEN),
     ("GET", "/calls/livekit/{id}/token"): dict(
         name="LiveKit: токен и комната для звонка",
-        desc="То же, что join, но без регистрации участника.",
+        desc="То же, что join, но без регистрации участника. Те же проверки: 403 — чужой "
+             "чат, 404 — нет звонка, 409 call_not_active — звонок завершён/неактивен.",
         path_params={"id": "{{call_id}}"},
         capture=CAPTURE_LIVEKIT_TOKEN),
     ("GET", "/calls/livekit/{id}/participants"): dict(
@@ -721,18 +737,29 @@ CURATED = {
         desc="Список комнат SFU: имя, sid, число участников, время создания."),
     ("POST", "/calls/livekit/{id}/mute"): dict(
         name="LiveKit: мьют участника",
+        desc="Тело: kind (audio|video), muted (bool), track_sid (необязательно). "
+             "Best-effort вызывает LiveKit MutePublishedTrack для треков участника "
+             "подходящего kind (или указанного track_sid); отсутствие трека/комнаты "
+             "не ошибка. Событие call.participant_muted {call_id, user_id, kind, muted} "
+             "рассылается участникам чата.",
         path_params={"id": "{{call_id}}"},
         body={"kind": "audio", "muted": True}),
     ("POST", "/calls/livekit/{id}/record/start"): dict(
         name="LiveKit: начать запись комнаты",
-        desc="Требует запущенного livekit-egress; иначе вернётся 500 с пояснением, "
-             "что сервис Egress не подключён.",
+        desc="Требует запущенного LiveKit Egress. Если Egress не подключён — 503 "
+             "recording_unavailable (в lite-стеке Egress отсутствует); прочая ошибка "
+             "LiveKit — 502 livekit_error; завершённый/неактивный звонок — 409 "
+             "call_not_active. При успехе call.recording=true.",
         path_params={"id": "{{call_id}}"}),
     ("POST", "/calls/livekit/{id}/record/stop"): dict(
         name="LiveKit: остановить запись",
+        desc="Останавливает Egress-запись (503 recording_unavailable без Egress, "
+             "502 livekit_error при прочих ошибках, 409 call_not_active для "
+             "завершённого звонка). Сохраняет recording=false, recording_url и recorded_at.",
         path_params={"id": "{{call_id}}"}),
     ("GET", "/calls/livekit/{id}/recording"): dict(
         name="LiveKit: ссылка на запись",
+        desc="Возвращает {call_id, recording, recording_url, recorded_at}.",
         path_params={"id": "{{call_id}}"}),
     ("GET", "/calls/livekit/ice-servers"): dict(
         name="LiveKit: ICE + client_url",
@@ -885,6 +912,7 @@ WS_EVENTS = (
     "  • message.reaction          — реакция {chat_id, message_id, emoji, user_id, action:add|remove, reactions:[...]}\n"
     "  • message.pinned / message.unpinned — {chat_id, message_id, user_id, pinned}\n"
     "  • message.typing            — «печатает…» {chat_id, user_id, typing:true}\n"
+    "  • message.recording         — «записывает аудио/видео» {chat_id, user_id, recording, type:audio|video}\n"
     "  • call.started              — звонок начат {call, call_id, chat_id, initiator, initiator_id, room_name?}\n"
     "  • call.joined               — участник присоединился {call_id, user_id}\n"
     "  • call.signal               — WebRTC-сигналинг {from, type, chat_id, data}\n"
@@ -899,7 +927,8 @@ WS_EVENTS = (
     "presence/user.status: last_seen_at=null когда online, ISO-время когда offline; "
     "invisible/online_visible=false скрывают присутствие (online:false, last_seen_at:null).\n"
     "Клиент -> сервер: сервер игнорирует входящие фреймы (кроме сигналинга на /calls/ws); "
-    "«печатает…» отправляется HTTP-запросом POST /chats/{chat_id}/typing.\n"
+    "«печатает…» отправляется HTTP-запросом POST /chats/{chat_id}/typing, "
+    "«записывает…» — POST /chats/{chat_id}/recording.\n"
     "Сервер шлёт ping каждые 30 секунд. Полная таблица — docs/guides/WEBSOCKET.md."
 )
 
@@ -1339,8 +1368,10 @@ def main():
                 "03 Users (публичный профиль, аватар, настройки online_visible, presence) · "
                 "04 Contacts · 05 Chats (группы, описание, участники/members, инвайт/join, "
                 "аватар, pin/archive, transfer-owner) · 06 Messages (GIF/stickers, реакции, "
-                "read receipts) · 07 Media (+ GIF поиск) · 08 Notifications · 09 E2EE · "
-                "10 Calls (WebRTC) · 11 Calls LiveKit (end/decline, ICE + client_url) · "
+                "read receipts, typing/recording-индикаторы) · 07 Media (+ GIF поиск) · "
+                "08 Notifications · 09 E2EE · "
+                "10 Calls (WebRTC) · 11 Calls LiveKit (end/decline, ICE + client_url, "
+                "mute track_sid, Egress-запись) · "
                 "12 Realtime (WebSocket + Socket.IO) · 13 Phone · 14 Admin · "
                 "15 Cleanup (разрушающие операции)\n\n"
                 "REALTIME\n"

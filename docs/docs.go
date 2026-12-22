@@ -39,7 +39,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/github_com_jeogram_messenger_internal_modules_admin_handler.broadcastRequest"
+                            "$ref": "#/definitions/modules_admin_handler.broadcastRequest"
                         }
                     }
                 ],
@@ -297,7 +297,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/github_com_jeogram_messenger_internal_modules_admin_handler.createUserRequest"
+                            "$ref": "#/definitions/modules_admin_handler.createUserRequest"
                         }
                     }
                 ],
@@ -511,7 +511,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/github_com_jeogram_messenger_internal_modules_admin_handler.setRoleRequest"
+                            "$ref": "#/definitions/modules_admin_handler.setRoleRequest"
                         }
                     }
                 ],
@@ -625,7 +625,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/modules_auth_handler.verify2FARequest"
+                            "$ref": "#/definitions/github_com_jeogram_messenger_internal_modules_auth_handler.verify2FARequest"
                         }
                     }
                 ],
@@ -663,7 +663,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/modules_auth_handler.changeEmailRequest"
+                            "$ref": "#/definitions/github_com_jeogram_messenger_internal_modules_auth_handler.changeEmailRequest"
                         }
                     }
                 ],
@@ -701,7 +701,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/modules_auth_handler.changeEmailRequest"
+                            "$ref": "#/definitions/github_com_jeogram_messenger_internal_modules_auth_handler.changeEmailRequest"
                         }
                     }
                 ],
@@ -739,7 +739,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/modules_auth_handler.changePasswordRequest"
+                            "$ref": "#/definitions/github_com_jeogram_messenger_internal_modules_auth_handler.changePasswordRequest"
                         }
                     }
                 ],
@@ -777,7 +777,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/modules_auth_handler.changePhoneRequest"
+                            "$ref": "#/definitions/github_com_jeogram_messenger_internal_modules_auth_handler.changePhoneRequest"
                         }
                     }
                 ],
@@ -815,7 +815,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/modules_auth_handler.changePhoneRequest"
+                            "$ref": "#/definitions/github_com_jeogram_messenger_internal_modules_auth_handler.changePhoneRequest"
                         }
                     }
                 ],
@@ -848,7 +848,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/modules_auth_handler.forgotPasswordRequest"
+                            "$ref": "#/definitions/github_com_jeogram_messenger_internal_modules_auth_handler.forgotPasswordRequest"
                         }
                     }
                 ],
@@ -1052,7 +1052,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/modules_auth_handler.otpRequest"
+                            "$ref": "#/definitions/github_com_jeogram_messenger_internal_modules_auth_handler.otpRequest"
                         }
                     }
                 ],
@@ -1109,7 +1109,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/modules_auth_handler.resetPasswordRequest"
+                            "$ref": "#/definitions/github_com_jeogram_messenger_internal_modules_auth_handler.resetPasswordRequest"
                         }
                     }
                 ],
@@ -1171,7 +1171,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/modules_auth_handler.verifyEmailRequest"
+                            "$ref": "#/definitions/github_com_jeogram_messenger_internal_modules_auth_handler.verifyEmailRequest"
                         }
                     }
                 ],
@@ -1232,7 +1232,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/modules_auth_handler.verifyOTPRequest"
+                            "$ref": "#/definitions/github_com_jeogram_messenger_internal_modules_auth_handler.verifyOTPRequest"
                         }
                     }
                 ],
@@ -1470,7 +1470,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/github_com_jeogram_messenger_internal_modules_calls_handler.startCallRequest"
+                            "$ref": "#/definitions/modules_calls_handler.startCallRequest"
                         }
                     }
                 ],
@@ -1642,7 +1642,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/modules_calls_livekit.startCallRequest"
+                            "$ref": "#/definitions/github_com_jeogram_messenger_internal_modules_calls_livekit.startCallRequest"
                         }
                     }
                 ],
@@ -1753,7 +1753,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/modules_calls_livekit.muteRequest"
+                            "$ref": "#/definitions/github_com_jeogram_messenger_internal_modules_calls_livekit.muteRequest"
                         }
                     }
                 ],
@@ -2083,7 +2083,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/github_com_jeogram_messenger_internal_modules_calls_handler.muteRequest"
+                            "$ref": "#/definitions/modules_calls_handler.muteRequest"
                         }
                     }
                 ],
@@ -2128,7 +2128,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/github_com_jeogram_messenger_internal_modules_calls_handler.recordRequest"
+                            "$ref": "#/definitions/modules_calls_handler.recordRequest"
                         }
                     }
                 ],
@@ -2173,7 +2173,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/github_com_jeogram_messenger_internal_modules_calls_handler.setRecordingRequest"
+                            "$ref": "#/definitions/modules_calls_handler.setRecordingRequest"
                         }
                     }
                 ],
@@ -3719,6 +3719,50 @@ const docTemplate = `{
                         "required": true,
                         "schema": {
                             "$ref": "#/definitions/github_com_jeogram_messenger_internal_modules_message_domain.MarkReadRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_jeogram_messenger_internal_pkg_response.APIResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/chats/{chat_id}/recording": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "messages"
+                ],
+                "summary": "Индикатор записи аудио/видео",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "id чата",
+                        "name": "chat_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "recording (по умолчанию true), type: audio|video (по умолчанию audio)",
+                        "name": "body",
+                        "in": "body",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_jeogram_messenger_internal_modules_message_domain.RecordingRequest"
                         }
                     }
                 ],
@@ -7572,6 +7616,9 @@ const docTemplate = `{
                 },
                 "muted": {
                     "type": "boolean"
+                },
+                "track_sid": {
+                    "type": "string"
                 }
             }
         },
@@ -7848,6 +7895,19 @@ const docTemplate = `{
             ],
             "properties": {
                 "emoji": {
+                    "type": "string"
+                }
+            }
+        },
+        "github_com_jeogram_messenger_internal_modules_message_domain.RecordingRequest": {
+            "type": "object",
+            "properties": {
+                "recording": {
+                    "description": "false stops the indicator; default true",
+                    "type": "boolean"
+                },
+                "type": {
+                    "description": "audio (default) | video",
                     "type": "string"
                 }
             }
@@ -8770,6 +8830,9 @@ const docTemplate = `{
                 },
                 "muted": {
                     "type": "boolean"
+                },
+                "track_sid": {
+                    "type": "string"
                 }
             }
         },

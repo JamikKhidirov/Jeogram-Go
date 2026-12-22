@@ -78,6 +78,10 @@ func (h *Handler) Start(w http.ResponseWriter, r *http.Request) {
 			response.WriteError(w, http.StatusForbidden, "forbidden", err.Error())
 			return
 		}
+		if errors.Is(err, ErrLiveKitUnavailable) {
+			response.WriteError(w, http.StatusBadGateway, "livekit_unavailable", err.Error())
+			return
+		}
 		response.WriteError(w, http.StatusBadRequest, "bad_request", err.Error())
 		return
 	}
@@ -154,11 +158,7 @@ func (h *Handler) Join(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	token, roomName, err := h.svc.JoinRoom(r.Context(), id, userID)
 	if err != nil {
-		if errors.Is(err, domain.ErrForbidden) {
-			response.WriteError(w, http.StatusForbidden, "forbidden", err.Error())
-			return
-		}
-		response.WriteError(w, http.StatusNotFound, "not_found", "call not found")
+		writeJoinError(w, err)
 		return
 	}
 	if h.redis != nil {
@@ -185,11 +185,7 @@ func (h *Handler) GetToken(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	token, roomName, err := h.svc.JoinRoom(r.Context(), id, userID)
 	if err != nil {
-		if errors.Is(err, domain.ErrForbidden) {
-			response.WriteError(w, http.StatusForbidden, "forbidden", err.Error())
-			return
-		}
-		response.WriteError(w, http.StatusNotFound, "not_found", "call not found")
+		writeJoinError(w, err)
 		return
 	}
 	response.WriteOK(w, map[string]interface{}{
@@ -260,8 +256,12 @@ func (h *Handler) StartRecording(w http.ResponseWriter, r *http.Request) {
 		response.WriteError(w, http.StatusForbidden, "forbidden", "forbidden")
 		return
 	}
+	if call.Status != domain.CallStatusActive {
+		response.WriteError(w, http.StatusConflict, "call_not_active", domain.ErrCallNotActive.Error())
+		return
+	}
 	if err := h.svc.StartRecording(r.Context(), h.svc.RoomName(id)); err != nil {
-		response.WriteError(w, http.StatusInternalServerError, "internal_error", err.Error())
+		writeRecordingError(w, err)
 		return
 	}
 	call.Recording = true
@@ -290,12 +290,18 @@ func (h *Handler) StopRecording(w http.ResponseWriter, r *http.Request) {
 		response.WriteError(w, http.StatusForbidden, "forbidden", "forbidden")
 		return
 	}
+	if call.Status != domain.CallStatusActive {
+		response.WriteError(w, http.StatusConflict, "call_not_active", domain.ErrCallNotActive.Error())
+		return
+	}
 	url, err := h.svc.StopRecording(r.Context(), h.svc.RoomName(id))
 	if err != nil {
-		response.WriteError(w, http.StatusInternalServerError, "internal_error", err.Error())
+		writeRecordingError(w, err)
 		return
 	}
 	now := time.Now()
+	call.Recording = false
+	call.RecordingURL = url
 	call.RecordedAt = &now
 	_ = h.svc.repo.Update(r.Context(), call)
 	if h.redis != nil {
@@ -329,7 +335,12 @@ func (h *Handler) GetRecording(w http.ResponseWriter, r *http.Request) {
 	if url == "" && h.redis != nil {
 		url, _, _ = h.redis.Get(r.Context(), "recording:"+id)
 	}
-	response.WriteOK(w, map[string]interface{}{"call_id": id, "recording_url": url, "recorded_at": call.RecordedAt})
+	response.WriteOK(w, map[string]interface{}{
+		"call_id":       id,
+		"recording":     call.Recording,
+		"recording_url": url,
+		"recorded_at":   call.RecordedAt,
+	})
 }
 
 // ListRooms returns all active LiveKit rooms.
@@ -375,10 +386,7 @@ func (h *Handler) ListRooms(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) Mute(w http.ResponseWriter, r *http.Request) {
 	userID := middleware.UserID(r)
 	id := chi.URLParam(r, "id")
-	var req struct {
-		Kind  string `json:"kind"`
-		Muted bool   `json:"muted"`
-	}
+	var req muteRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		response.WriteError(w, http.StatusBadRequest, "bad_request", "invalid json")
 		return
@@ -400,9 +408,19 @@ func (h *Handler) Mute(w http.ResponseWriter, r *http.Request) {
 		response.WriteError(w, http.StatusForbidden, "forbidden", "forbidden")
 		return
 	}
-	h.broadcastToChat(r.Context(), call.ChatID, "call.participant_muted", map[string]interface{}{
+	if h.svc.serverURL != "" {
+		if err := h.svc.MuteParticipantTracks(r.Context(), h.svc.RoomName(id), userID, req.Kind, req.Muted, req.TrackSID); err != nil {
+			log.Warn().Err(err).Str("call", id).Str("user", userID).Msg("livekit mute failed")
+		}
+	}
+	payload := map[string]interface{}{
 		"call_id": id, "user_id": userID, "kind": req.Kind, "muted": req.Muted,
-	})
+	}
+	if h.svc.broadcaster != nil {
+		h.svc.broadcastCallEvent(r.Context(), call.ChatID, "call.participant_muted", payload)
+	} else {
+		h.broadcastToChat(r.Context(), call.ChatID, "call.participant_muted", payload)
+	}
 	response.WriteOK(w, map[string]string{"status": "ok"})
 }
 
@@ -435,6 +453,28 @@ func (h *Handler) broadcastToChat(ctx context.Context, chatID string, eventType 
 }
 
 type muteRequest struct {
-	Kind  string `json:"kind"`
-	Muted bool   `json:"muted"`
+	Kind     string `json:"kind"`
+	Muted    bool   `json:"muted"`
+	TrackSID string `json:"track_sid,omitempty"`
+}
+
+func writeJoinError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, domain.ErrForbidden):
+		response.WriteError(w, http.StatusForbidden, "forbidden", err.Error())
+	case errors.Is(err, callrepo.ErrCallNotFound):
+		response.WriteError(w, http.StatusNotFound, "not_found", "call not found")
+	case errors.Is(err, domain.ErrCallNotActive):
+		response.WriteError(w, http.StatusConflict, "call_not_active", err.Error())
+	default:
+		response.WriteError(w, http.StatusInternalServerError, "internal_error", err.Error())
+	}
+}
+
+func writeRecordingError(w http.ResponseWriter, err error) {
+	if errors.Is(err, ErrEgressUnavailable) {
+		response.WriteError(w, http.StatusServiceUnavailable, "recording_unavailable", err.Error())
+		return
+	}
+	response.WriteError(w, http.StatusBadGateway, "livekit_error", err.Error())
 }

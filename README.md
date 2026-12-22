@@ -113,6 +113,7 @@ Jeogram-Go/
 - **Групповые чаты и права**: роли `owner` / `admin` / `member`; описание, код приглашения (`GET /chats/{id}/invite`, `POST /chats/join`), список участников с профилями, назначение/понижение админов, удаление участников, передача владельца и автоматическая передача при выходе owner, аватар чата (загрузка/удаление), WebSocket-события `chat.*`
 - **Сообщения**: текст, голосовые, изображения, видео, документы, GIF и стикеры; редактирование, удаление у себя и «для всех» (`message.deleted`, `message.deleted_for_all`), ответы, пересылка, реакции (`message.reaction`, `GET /messages/{id}/reactions`), закрепы, поиск, индикатор печати, сохранённые read receipts (`read_by`, `status: "read"`, `POST /chats/{id}/read` idempotent), счётчик непрочитанных, отложенная отправка, необязательный поиск GIF (Tenor, `TENOR_API_KEY`)
 - **Production-функции**: исчезающие сообщения (`ttl_seconds`, `expires_at`, `default_ttl_seconds`, воркер удаления), опросы (`/polls`, голосование, `poll.updated`), превью ссылок OpenGraph с SSRF-защитой и кэшем, полнотекстовый поиск PostgreSQL (`search_vector` + GIN), партиционирование `messages` по месяцам, read-реплики (`POSTGRES_REPLICAS`), каналы (`/channels`, `@username`, подписки), боты (`/bots`, токены `scope=bot`, HMAC webhook-и)
+- **Индикаторы чата**: `POST /chats/{chat_id}/typing` → `message.typing` и `POST /chats/{chat_id}/recording` → `message.recording` (`{ chat_id, user_id, recording, type: audio\|video }`, дефолты `recording: true`, `type: audio`, `422` на неверный тип, `403` для не-участника) — доставляются через WebSocket и Socket.IO
 - **Медиа**: загрузка `image|voice|video|document|avatar|gif|sticker` с валидацией типа/размера, UUID-имена файлов, абсолютные URL с `PUBLIC_BASE_URL`; для изображений — удаление EXIF, сжатие/уменьшение, миниатюры (`thumbnail_url`, `width`, `height`), локальное хранение или S3/MinIO (профиль `s3`)
 - **Уведомления**: Kafka-консьюмер, который при новом сообщении
   - сохраняет in-app уведомление,
@@ -125,9 +126,9 @@ Jeogram-Go/
 - **Ответ из уведомления**: пуш содержит `chat_id`; клиент (например, Android) может
   сразу отправить ответ `POST /chats/{chat_id}/messages` с текстом — без доп. экранов.
 - **Звонки**: WebRTC-сигналинг через WebSocket + LiveKit SFU (`jeogram_<call_id>`) и запись звонков в БД; управление:
-  отключение микрофона/камеры (`POST /calls/{id}/mute`), старт/стоп записи
-  (`POST /calls/{id}/record`), список активных звонков (`GET /calls/active`),
-  присоединение к групповому звонку (`POST /calls/{id}/join`); завершить/отклонить звонок может любой участник чата (`/end`, `/decline`, идемпотентно, `reason: declined`), `client_url` нормализуется до `ws://`/`wss://`, зависшие звонки закрываются cleanup-воркером (`RTC_CALL_STALE_TTL`)
+  отключение микрофона/камеры (`POST /calls/livekit/{id}/mute` с best-effort `MutePublishedTrack` и опциональным `track_sid`), старт/стоп записи
+  (`POST /calls/{id}/record`, LiveKit Egress: `503 recording_unavailable` без Egress), список активных звонков (`GET /calls/active`),
+  присоединение к групповому звонку (`POST /calls/{id}/join`, LiveKit `join`/`token` с корректными грантами `roomJoin`, `room`, `canPublish`, `canSubscribe`, `canPublishData` и `409 call_not_active` для завершённого звонка); завершить/отклонить звонок может любой участник чата (`/end`, `/decline`, идемпотентно, `reason: declined`), `client_url` нормализуется до `ws://`/`wss://`, зависшие звонки закрываются cleanup-воркером (`RTC_CALL_STALE_TTL`)
 
 ## 📦 Стэк технологий
 

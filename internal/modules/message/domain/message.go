@@ -92,6 +92,13 @@ type CreatePollPayload struct {
 	ClosesAt  string   `json:"closes_at,omitempty"`
 }
 
+// RecordingRequest is the payload for the realtime "recording audio/video"
+// indicator (POST /chats/{chat_id}/recording).
+type RecordingRequest struct {
+	Recording bool   `json:"recording"`      // false stops the indicator; default true
+	Type      string `json:"type,omitempty"` // audio (default) | video
+}
+
 // EditMessageRequest updates the text of a message.
 type EditMessageRequest struct {
 	Text string `json:"text" validate:"required"`

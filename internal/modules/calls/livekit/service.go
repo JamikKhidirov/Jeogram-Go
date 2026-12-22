@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -26,6 +27,14 @@ import (
 const (
 	twirpRoomService   = "/twirp/livekit.RoomService/"
 	twirpEgressService = "/twirp/livekit.EgressService/"
+)
+
+var (
+	// ErrEgressUnavailable means the LiveKit Egress service is not deployed.
+	ErrEgressUnavailable = errors.New("livekit egress is not available")
+	// ErrLiveKitUnavailable means the LiveKit server could not be reached or
+	// rejected a management API request.
+	ErrLiveKitUnavailable = errors.New("livekit is unavailable")
 )
 
 type Service struct {
@@ -232,8 +241,8 @@ func (s *Service) StartRecording(ctx context.Context, roomName string) error {
 	if _, err := s.apiCall(ctx, twirpEgressService, "StartRoomCompositeEgress", body,
 		map[string]interface{}{"roomRecord": true}); err != nil {
 		if strings.Contains(err.Error(), "404") {
-			return fmt.Errorf("запись звонка недоступна: в LiveKit не подключён сервис Egress " +
-				"(запустите livekit-egress или отключите RTC_RECORDING_ENABLED)")
+			return fmt.Errorf("%w: запись звонка недоступна: в LiveKit не подключён сервис Egress "+
+				"(запустите livekit-egress или отключите RTC_RECORDING_ENABLED)", ErrEgressUnavailable)
 		}
 		return fmt.Errorf("start recording: %w", err)
 	}
@@ -247,8 +256,8 @@ func (s *Service) StopRecording(ctx context.Context, roomName string) (string, e
 		map[string]interface{}{"roomRecord": true})
 	if err != nil {
 		if strings.Contains(err.Error(), "404") {
-			return "", fmt.Errorf("запись звонка недоступна: в LiveKit не подключён сервис Egress " +
-				"(запустите livekit-egress или отключите RTC_RECORDING_ENABLED)")
+			return "", fmt.Errorf("%w: запись звонка недоступна: в LiveKit не подключён сервис Egress "+
+				"(запустите livekit-egress или отключите RTC_RECORDING_ENABLED)", ErrEgressUnavailable)
 		}
 		return "", fmt.Errorf("list egress: %w", err)
 	}
@@ -292,21 +301,69 @@ func (s *Service) StopRecording(ctx context.Context, roomName string) (string, e
 }
 
 // GenerateAccessToken builds a client access token for a room.
+// LiveKit expects the grant fields in camelCase inside "video" (roomJoin, room,
+// canPublish, canSubscribe, canPublishData) and uses the JWT "sub" claim as the
+// participant identity.
 func (s *Service) GenerateAccessToken(roomName, userIdentity string) string {
+	now := time.Now()
 	at := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
-		"iss":  s.apiKey,
-		"sub":  userIdentity,
-		"room": roomName,
+		"iss": s.apiKey,
+		"sub": userIdentity,
 		"video": jwt.MapClaims{
-			"join":      true,
-			"publish":   true,
-			"subscribe": true,
+			"roomJoin":       true,
+			"room":           roomName,
+			"canPublish":     true,
+			"canSubscribe":   true,
+			"canPublishData": true,
 		},
-		"exp": time.Now().Add(time.Hour).Unix(),
-		"iat": time.Now().Unix(),
+		"exp": now.Add(time.Hour).Unix(),
+		"iat": now.Unix(),
 	})
 	token, _ := at.SignedString([]byte(s.apiSecret))
 	return token
+}
+
+// MutePublishedTrack mutes/unmutes a published track in a LiveKit room.
+func (s *Service) MutePublishedTrack(ctx context.Context, roomName, identity, trackSID string, muted bool) error {
+	_, err := s.apiCall(ctx, twirpRoomService, "MutePublishedTrack", map[string]interface{}{
+		"room":      roomName,
+		"identity":  identity,
+		"track_sid": trackSID,
+		"muted":     muted,
+	}, map[string]interface{}{"roomAdmin": true, "room": roomName})
+	if err != nil {
+		return fmt.Errorf("mute published track: %w", err)
+	}
+	return nil
+}
+
+// MuteParticipantTracks applies a mute state to the participant's tracks of the
+// given kind ("audio" or "video"). When trackSID is empty, the participant's
+// tracks are looked up via ListParticipants. A missing participant/track is not
+// an error (the client may already be muted locally).
+func (s *Service) MuteParticipantTracks(ctx context.Context, roomName, identity, kind string, muted bool, trackSID string) error {
+	if trackSID == "" {
+		participants, err := s.ListParticipants(ctx, roomName)
+		if err != nil {
+			return err
+		}
+		for _, p := range participants {
+			if p.Identity != identity {
+				continue
+			}
+			for _, tr := range p.Tracks {
+				if strings.EqualFold(tr.Type, kind) {
+					trackSID = tr.SID
+					break
+				}
+			}
+			break
+		}
+	}
+	if trackSID == "" {
+		return nil
+	}
+	return s.MutePublishedTrack(ctx, roomName, identity, trackSID, muted)
 }
 
 func (s *Service) getRoomPrefix() string {
@@ -419,6 +476,8 @@ func (s *Service) CreateCallWithLiveKit(ctx context.Context, initiator, chatID s
 	room, err := s.CreateRoom(ctx, c.ID, isGroup)
 	if err != nil {
 		log.Error().Err(err).Str("call", c.ID).Msg("failed to create livekit room")
+		_ = s.repo.Finish(ctx, c.ID, domain.CallStatusEnded, "", "livekit_error")
+		return nil, "", fmt.Errorf("%w: %v", ErrLiveKitUnavailable, err)
 	}
 	roomName := s.RoomName(c.ID)
 	if room != nil && room.Name != "" {
@@ -495,6 +554,9 @@ func (s *Service) JoinRoom(ctx context.Context, callID, userID string) (string, 
 	}
 	if !ok {
 		return "", "", domain.ErrForbidden
+	}
+	if call.Status != domain.CallStatusActive {
+		return "", "", domain.ErrCallNotActive
 	}
 	roomName := s.RoomName(callID)
 	token := s.GenerateAccessToken(roomName, userID)

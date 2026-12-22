@@ -3,6 +3,7 @@ package handler
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"strconv"
 
@@ -69,8 +70,9 @@ func (h *MessageHandler) RegisterRoutes(r chi.Router) {
 	r.With(middleware.JWTAuth(h.jwt)).Get("/chats/{chat_id}/messages/search", h.SearchInChat)
 	r.With(middleware.JWTAuth(h.jwt)).Get("/messages/search", h.SearchGlobal)
 
-	// Индикатор печати.
+	// Индикатор печати и записи аудио/видео.
 	r.With(middleware.JWTAuth(h.jwt)).Post("/chats/{chat_id}/typing", h.Typing)
+	r.With(middleware.JWTAuth(h.jwt)).Post("/chats/{chat_id}/recording", h.Recording)
 
 	// Удаление сообщения для всех (admin/owner чата).
 	r.With(middleware.JWTAuth(h.jwt)).Delete("/chats/{chat_id}/messages/{id}/admin", h.DeleteForAll)
@@ -581,6 +583,44 @@ func (h *MessageHandler) Typing(w http.ResponseWriter, r *http.Request) {
 	response.WriteOK(w, map[string]string{"status": "typing"})
 }
 
+// Recording отправляет индикатор «записывает аудио/видео» участникам чата.
+// @Summary Индикатор записи аудио/видео
+// @Tags messages
+// @Accept json
+// @Produce json
+// @Security BearerAuth
+// @Param chat_id path string true "id чата"
+// @Param body body domain.RecordingRequest false "recording (по умолчанию true), type: audio|video (по умолчанию audio)"
+// @Success 200 {object} response.APIResponse
+// @Router /chats/{chat_id}/recording [post]
+func (h *MessageHandler) Recording(w http.ResponseWriter, r *http.Request) {
+	userID := middleware.UserID(r)
+	chatID := chi.URLParam(r, "chat_id")
+	req := domain.RecordingRequest{Recording: true, Type: "audio"}
+	if r.Body != nil {
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
+			response.WriteError(w, http.StatusBadRequest, "bad_request", "invalid json")
+			return
+		}
+	}
+	if req.Type == "" {
+		req.Type = "audio"
+	}
+	if req.Type != "audio" && req.Type != "video" {
+		response.WriteError(w, http.StatusUnprocessableEntity, "validation_error", service.ErrInvalidRecordingType.Error())
+		return
+	}
+	if err := h.svc.Recording(r.Context(), chatID, userID, req.Recording, req.Type); err != nil {
+		writeMsgError(w, err)
+		return
+	}
+	response.WriteOK(w, map[string]interface{}{
+		"status":    "recording",
+		"recording": req.Recording,
+		"type":      req.Type,
+	})
+}
+
 // DeleteForAll удаляет сообщение у всех участников (admin/owner чата).
 // @Summary Удалить для всех (админ)
 // @Tags messages
@@ -753,6 +793,10 @@ func writeMsgError(w http.ResponseWriter, err error) {
 	}
 	if errors.Is(err, chatrepo.ErrChatNotFound) {
 		response.WriteError(w, http.StatusNotFound, "not_found", "chat not found")
+		return
+	}
+	if errors.Is(err, service.ErrInvalidRecordingType) {
+		response.WriteError(w, http.StatusUnprocessableEntity, "validation_error", err.Error())
 		return
 	}
 	response.WriteError(w, http.StatusBadRequest, "bad_request", err.Error())

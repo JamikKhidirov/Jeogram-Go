@@ -26,6 +26,9 @@ import (
 // ErrForbidden indicates the user may not act on the message/chat.
 var ErrForbidden = errors.New("forbidden")
 
+// ErrInvalidRecordingType indicates an unsupported recording media type.
+var ErrInvalidRecordingType = errors.New("recording type must be audio or video")
+
 // MessageService implements messaging use cases and publishes domain events.
 type MessageService struct {
 	repo     *msgrepo.MessageRepository
@@ -810,11 +813,14 @@ func (s *MessageService) SearchGlobal(ctx context.Context, userID, query string,
 
 // Typing уведомляет участников чата о том, что пользователь печатает.
 func (s *MessageService) Typing(ctx context.Context, chatID, userID string) error {
+	if err := s.requireChatParticipant(ctx, chatID, userID); err != nil {
+		return err
+	}
 	participants, err := s.chats.Participants(ctx, chatID)
 	if err != nil {
 		return err
 	}
-	recipients := participants[:0]
+	recipients := make([]string, 0, len(participants))
 	for _, p := range participants {
 		if p != userID {
 			recipients = append(recipients, p)
@@ -827,6 +833,43 @@ func (s *MessageService) Typing(ctx context.Context, chatID, userID string) erro
 				"chat_id": chatID,
 				"user_id": userID,
 				"typing":  true,
+			},
+		})
+	}
+	return nil
+}
+
+// Recording уведомляет участников чата о том, что пользователь записывает
+// аудио или видео (индикатор в реальном времени, аналог typing).
+// recording=false останавливает индикатор; type — "audio" (по умолчанию) или "video".
+func (s *MessageService) Recording(ctx context.Context, chatID, userID string, recording bool, mediaType string) error {
+	if mediaType == "" {
+		mediaType = "audio"
+	}
+	if mediaType != "audio" && mediaType != "video" {
+		return ErrInvalidRecordingType
+	}
+	if err := s.requireChatParticipant(ctx, chatID, userID); err != nil {
+		return err
+	}
+	participants, err := s.chats.Participants(ctx, chatID)
+	if err != nil {
+		return err
+	}
+	recipients := make([]string, 0, len(participants))
+	for _, p := range participants {
+		if p != userID {
+			recipients = append(recipients, p)
+		}
+	}
+	if s.hub != nil {
+		s.hub.SendToUsers(recipients, ws.Outbound{
+			Type: "message.recording",
+			Payload: map[string]interface{}{
+				"chat_id":   chatID,
+				"user_id":   userID,
+				"recording": recording,
+				"type":      mediaType,
 			},
 		})
 	}

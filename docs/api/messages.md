@@ -130,6 +130,34 @@
   `{ "updated": 1, "status": "read" }`, то же событие `message.read`.
 - Прочтения сохраняются в БД (`read_by`) и возвращаются в `PublicMessage`.
 
+## Индикаторы «печатает…» и «записывает…»
+
+- `POST /chats/{chat_id}/typing` — сообщить, что пользователь печатает. Тело не требуется.
+  Остальным участникам чата через WebSocket/Socket.IO уходит `message.typing`:
+  `{ "chat_id": "uuid", "user_id": "uuid", "typing": true }`. Не участник чата → `403`.
+- `POST /chats/{chat_id}/recording` — сообщить, что пользователь записывает аудио или
+  видео. Тело необязательно:
+
+```json
+{ "recording": true, "type": "video" }
+```
+
+  `recording` по умолчанию `true`, `type` — `audio` (по умолчанию) или `video`.
+  Ответ: `{ "status": "recording", "recording": true, "type": "video" }`.
+  Неверный `type` → `422 validation_error`, не участник чата → `403`.
+  Остальным участникам чата уходит `message.recording`:
+
+```json
+{
+  "type": "message.recording",
+  "payload": {
+    "chat_id": "uuid", "user_id": "uuid", "recording": true, "type": "video"
+  }
+}
+```
+
+  `recording: false` сообщает об остановке записи.
+
 ## Медиа-файлы и GIF
 
 Префикс `/media`. Все эндпоинты требуют `Bearer` (кроме публичной раздачи по

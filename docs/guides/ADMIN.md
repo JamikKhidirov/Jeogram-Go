@@ -92,7 +92,7 @@ curl http://localhost:8080/admin/stats -H "Authorization: Bearer <admin_token>"
 `chat.participant_removed`, `chat.left`, `chat.pinned`/`chat.unpinned`,
 `chat.archived`/`chat.unarchived`, `message.new`, `message.edited`,
 `message.deleted`, `message.deleted_for_all`, `message.read`, `message.reaction`,
-`message.pinned`/`message.unpinned`, `message.typing`, `call.started`,
+`message.pinned`/`message.unpinned`, `message.typing`, `message.recording`, `call.started`,
 `call.joined`, `call.signal`, `call.participant_muted`, `call.ended`,
 `notification`, `presence`, `user.status`, `admin.broadcast`, `auth.code_sent`,
 `profile.updated`. Полные payload: [WEBSOCKET.md](WEBSOCKET.md),

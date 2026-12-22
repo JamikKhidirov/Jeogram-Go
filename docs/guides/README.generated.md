@@ -77,6 +77,7 @@ Redis + LiveKit; `start.cmd -Mode full` — полный стек, `stop.cmd` �
   `chat.pinned`/`chat.unpinned`, `chat.archived`/`chat.unarchived`, `message.new`,
   `message.edited`, `message.deleted`, `message.deleted_for_all`, `message.read`,
   `message.reaction`, `message.pinned`/`message.unpinned`, `message.typing`,
+  `message.recording`,
   `call.started`, `call.joined`, `call.signal`, `call.participant_muted`,
   `call.ended`, `notification`, `presence`, `user.status`, `admin.broadcast`,
   `auth.code_sent`, `profile.updated`.
@@ -116,11 +117,12 @@ Redis + LiveKit; `start.cmd -Mode full` — полный стек, `stop.cmd` �
 - текст, голосовые, изображения, видео, документы, **GIF и стикеры**
 - ответы, пересылка, реакции (WS `message.reaction`), закрепы, поиск, печать
 - read receipts (`read_by`, `status: read`, `POST /chats/{id}/read` идемпотентно)
+- индикаторы `message.typing` и `message.recording` (аудио/видео) через `POST /chats/{id}/typing` и `/recording`
 - отложенная отправка, редактирование и удаление «для всех»
 - E2EE: prekey-бандлы и шифротекст на сервере
 
 **📞 Звонки и уведомления**
-- LiveKit: аудио/видео, группы до 50, запись, `client_url` нормализуется до `ws://`/`wss://`
+- LiveKit: аудио/видео, группы до 50, запись (`503 recording_unavailable` без Egress), корректные токены (`roomJoin`, `room`, `canPublish`, `canSubscribe`, `canPublishData`), best-effort mute (`MutePublishedTrack`), `409 call_not_active`, `client_url` нормализуется до `ws://`/`wss://`
 - WebRTC-сигналинг `WS /calls/ws`, STUN/TURN, завершение/отклонение любым участником
 - cleanup зависших звонков (`RTC_CALL_STALE_TTL`), `GET /calls/active` только активные
 - push APNs/FCM + in-app лента, webhook-события, необязательный поиск GIF (Tenor)

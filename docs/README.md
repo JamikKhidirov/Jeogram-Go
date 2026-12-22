@@ -31,7 +31,7 @@
 | 💬 Чаты | [api/chats.md](api/chats.md) | приватные/групповые, описание, инвайты/вступление, участники, роли и передача владельца, аватар, архив/pin/mute, read receipts, E2EE |
 | ✉️ Сообщения и медиа | [api/messages.md](api/messages.md) | отправка, GIF/стикеры, ответы, реакции, read receipts, поиск (FTS), пересылка, TTL, опросы, превью ссылок, загрузка файлов, поиск GIF (Tenor) |
 | 📡 Realtime | [api/realtime.md](api/realtime.md) · [guides/WEBSOCKET.md](guides/WEBSOCKET.md) · [guides/SOCKETIO.md](guides/SOCKETIO.md) | raw WebSocket `/ws`, Socket.IO, полный список событий |
-| 📞 Звонки | [api/calls.md](api/calls.md) | LiveKit, запись, WebRTC-сигналинг, STUN/TURN, завершение/отклонение, stale cleanup |
+| 📞 Звонки | [api/calls.md](api/calls.md) | LiveKit (токены/валидация, mute, Egress 503 без записи, 409 call_not_active), запись, WebRTC-сигналинг, STUN/TURN, завершение/отклонение, stale cleanup |
 | 🔔 Уведомления | [api/notifications.md](api/notifications.md) | push-токены, in-app лента |
 | 🔒 E2EE | [api/e2ee.md](api/e2ee.md) | prekey-бандлы для сквозного шифрования |
 | 📱 Телеметрия телефона | [api/phone.md](api/phone.md) | 17 категорий данных с устройства (batch) |

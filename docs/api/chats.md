@@ -145,7 +145,13 @@ pin/archive/mute, новое сообщение, прочтение, реакц�
 Ответ: `{ "updated": N, "status": "read" }`. Пустой массив `message_ids` → `422`.
 Уже прочитанные сообщения идемпотентны (повторный вызов возвращает 200). Кэш сообщений
 и списков чатов сбрасывается, каждому прочитанному сообщению рассылается `message.read`.
-- `POST /chats/{chat_id}/typing` — индикатор «печатает» (шлёт `message.typing`).
+- `POST /chats/{chat_id}/typing` — индикатор «печатает»: другим участникам чата
+  уходит `message.typing` (`{ chat_id, user_id, typing: true }`). Не участник чата → `403`.
+- `POST /chats/{chat_id}/recording` — индикатор записи аудио/видео: другим участникам
+  чата уходит `message.recording` (`{ chat_id, user_id, recording, type }`).
+  Тело необязательно: `recording` (по умолчанию `true`), `type` — `audio|video`
+  (по умолчанию `audio`). Неверный `type` → `422 validation_error`, не участник
+  чата → `403`. Пример тела: `{ "recording": true, "type": "video" }`.
 
 ## Закреплённые сообщения
 

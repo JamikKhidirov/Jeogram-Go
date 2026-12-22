@@ -171,7 +171,7 @@ make docker-up   # docker compose --env-file .env -f deploy/docker-compose.yml u
 
 ## 7. Каталог эндпоинтов (кратко)
 
-Полный список (**163 пути / 223 HTTP-операции**) с параметрами — в
+Полный список (**164 пути / 224 HTTP-операции**) с параметрами — в
 [ENDPOINTS.md](ENDPOINTS.md), [Swagger UI](http://localhost:8080/swagger/index.html)
 и [docs/api/README.md](../api/README.md). Группы: **Auth, User, Contacts, Chats,
 Messages, Channels, Polls, Link preview, Bots, Media, Notifications, E2EE,

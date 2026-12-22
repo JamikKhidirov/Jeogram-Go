@@ -1,12 +1,16 @@
 package domain
 
 import (
+	"errors"
 	"fmt"
 	"time"
 )
 
 // ErrForbidden indicates the user may not act on the call.
 var ErrForbidden = fmt.Errorf("forbidden")
+
+// ErrCallNotActive indicates the call has already ended/declined/missed.
+var ErrCallNotActive = errors.New("call is not active")
 
 // CallType distinguishes audio and video calls.
 type CallType string

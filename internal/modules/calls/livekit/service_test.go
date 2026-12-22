@@ -101,34 +101,41 @@ func TestGenerateAccessToken(t *testing.T) {
 		t.Fatal("Failed to extract claims from token")
 	}
 
-	// Verify issuer
+	// Verify issuer and subject (participant identity)
 	if claims["iss"] != "test-key" {
-		t.Errorf("Expected iss 'test-key', got '%v'", claims["iss"])
+		t.Errorf("Expected iss='test-key', got %v", claims["iss"])
+	}
+	if claims["sub"] != userIdentity {
+		t.Errorf("Expected sub=%q (participant identity), got %v", userIdentity, claims["sub"])
+	}
+	if _, exists := claims["room"]; exists {
+		t.Error("room must be inside the video grant, not a top-level claim")
 	}
 
-	// Verify subject (user identity)
-	if claims["sub"] != "user_456" {
-		t.Errorf("Expected sub 'user_456', got '%v'", claims["sub"])
-	}
-
-	// Verify room
-	if claims["room"] != "test_room_123" {
-		t.Errorf("Expected room 'test_room_123', got '%v'", claims["room"])
-	}
-
-	// Verify video permissions
+	// Verify video permissions (LiveKit VideoGrant camelCase fields)
 	video, ok := claims["video"].(map[string]interface{})
 	if !ok {
 		t.Fatal("Failed to extract video claims")
 	}
-	if video["join"] != true {
-		t.Errorf("Expected video.join=true, got %v", video["join"])
+	if video["roomJoin"] != true {
+		t.Errorf("Expected video.roomJoin=true, got %v", video["roomJoin"])
 	}
-	if video["publish"] != true {
-		t.Errorf("Expected video.publish=true, got %v", video["publish"])
+	if video["room"] != roomName {
+		t.Errorf("Expected video.room=%q, got %v", roomName, video["room"])
 	}
-	if video["subscribe"] != true {
-		t.Errorf("Expected video.subscribe=true, got %v", video["subscribe"])
+	if video["canPublish"] != true {
+		t.Errorf("Expected video.canPublish=true, got %v", video["canPublish"])
+	}
+	if video["canSubscribe"] != true {
+		t.Errorf("Expected video.canSubscribe=true, got %v", video["canSubscribe"])
+	}
+	if video["canPublishData"] != true {
+		t.Errorf("Expected video.canPublishData=true, got %v", video["canPublishData"])
+	}
+	for _, legacy := range []string{"join", "publish", "subscribe"} {
+		if _, exists := video[legacy]; exists {
+			t.Errorf("legacy video grant %q must not be present", legacy)
+		}
 	}
 
 	// Verify expiration is set (exp claim)
@@ -553,5 +560,50 @@ func TestHTTPServerIntegration(t *testing.T) {
 	}
 	if !strings.HasPrefix(lastAuth, "Bearer ") {
 		t.Errorf("Expected Bearer Auth header, got '%s'", lastAuth)
+	}
+}
+
+func TestMuteParticipantTracks(t *testing.T) {
+	var paths []string
+	var bodies []map[string]interface{}
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.URL.Path)
+		var body map[string]interface{}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		bodies = append(bodies, body)
+		if strings.HasSuffix(r.URL.Path, "ListParticipants") {
+			_, _ = w.Write([]byte(`{"participants":[{"identity":"u1","sid":"PA_1","tracks":[{"sid":"TR_A","type":"AUDIO","muted":false},{"sid":"TR_V","type":"VIDEO","muted":false}]}]}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	defer ts.Close()
+
+	svc := &Service{
+		apiKey:     "test-key",
+		apiSecret:  "test-secret",
+		serverURL:  ts.URL,
+		httpClient: &http.Client{Timeout: 5 * time.Second},
+	}
+	if err := svc.MuteParticipantTracks(context.Background(), "jeogram_call1", "u1", "audio", true, ""); err != nil {
+		t.Fatalf("MuteParticipantTracks() error = %v", err)
+	}
+	if len(paths) != 2 {
+		t.Fatalf("expected 2 LiveKit calls, got %v", paths)
+	}
+	if !strings.HasSuffix(paths[0], "ListParticipants") || !strings.HasSuffix(paths[1], "MutePublishedTrack") {
+		t.Fatalf("unexpected LiveKit paths: %v", paths)
+	}
+	if bodies[1]["room"] != "jeogram_call1" || bodies[1]["identity"] != "u1" || bodies[1]["track_sid"] != "TR_A" || bodies[1]["muted"] != true {
+		t.Fatalf("unexpected MutePublishedTrack body: %+v", bodies[1])
+	}
+
+	// No matching track => no MutePublishedTrack call.
+	paths = nil
+	if err := svc.MuteParticipantTracks(context.Background(), "jeogram_call1", "u1", "screen", true, ""); err != nil {
+		t.Fatalf("MuteParticipantTracks() no track error = %v", err)
+	}
+	if len(paths) != 1 {
+		t.Fatalf("expected only ListParticipants, got %v", paths)
 	}
 }

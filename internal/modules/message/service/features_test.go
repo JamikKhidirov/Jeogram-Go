@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -24,6 +25,81 @@ func newFeatureService(t *testing.T) (*MessageService, *chatrepo.ChatRepository,
 	msgRepo := msgrepo.NewMessageRepository(db)
 	svc := NewMessageService(msgRepo, chatRepo, nil, config.KafkaConfig{}, ws.NewHub(), config.MessageConfig{}, nil, nil)
 	return svc, chatRepo, db
+}
+
+type recordingBroadcaster struct {
+	recipients [][]string
+	events     []ws.Outbound
+}
+
+func (b *recordingBroadcaster) SendToUsers(userIDs []string, payload ws.Outbound) {
+	b.recipients = append(b.recipients, append([]string(nil), userIDs...))
+	b.events = append(b.events, payload)
+}
+
+func (b *recordingBroadcaster) OnlineUserIDs() []string { return nil }
+
+func TestMessageService_RecordingIndicator(t *testing.T) {
+	svc, chatRepo, _ := newFeatureService(t)
+	ctx := context.Background()
+	hub := &recordingBroadcaster{}
+	svc.hub = hub
+
+	chat := &chatdomain.Chat{Type: chatdomain.ChatTypeGroup}
+	if err := chatRepo.Create(ctx, chat, []string{"u1", "u2", "u3"}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Старт записи видео: событие получают все участники, кроме отправителя.
+	if err := svc.Recording(ctx, chat.ID, "u1", true, "video"); err != nil {
+		t.Fatalf("Recording video start: %v", err)
+	}
+	if len(hub.events) != 1 {
+		t.Fatalf("expected 1 event, got %d", len(hub.events))
+	}
+	ev := hub.events[0]
+	if ev.Type != "message.recording" {
+		t.Fatalf("event type = %q, want message.recording", ev.Type)
+	}
+	payload, ok := ev.Payload.(map[string]interface{})
+	if !ok {
+		t.Fatalf("unexpected payload type: %T", ev.Payload)
+	}
+	if payload["chat_id"] != chat.ID || payload["user_id"] != "u1" || payload["recording"] != true || payload["type"] != "video" {
+		t.Fatalf("unexpected payload: %+v", payload)
+	}
+	for _, uid := range hub.recipients[0] {
+		if uid == "u1" {
+			t.Fatal("sender must not receive own recording event")
+		}
+	}
+	if len(hub.recipients[0]) != 2 {
+		t.Fatalf("expected 2 recipients, got %v", hub.recipients[0])
+	}
+
+	// Остановка записи аудио (пустой type => audio).
+	if err := svc.Recording(ctx, chat.ID, "u2", false, ""); err != nil {
+		t.Fatalf("Recording audio stop: %v", err)
+	}
+	payload = hub.events[1].Payload.(map[string]interface{})
+	if payload["recording"] != false || payload["type"] != "audio" || payload["user_id"] != "u2" {
+		t.Fatalf("unexpected stop payload: %+v", payload)
+	}
+
+	// Некорректный тип отклоняется.
+	if err := svc.Recording(ctx, chat.ID, "u1", true, "screen"); !errors.Is(err, ErrInvalidRecordingType) {
+		t.Fatalf("expected ErrInvalidRecordingType, got %v", err)
+	}
+	// Посторонний пользователь не может рассылать индикаторы.
+	if err := svc.Recording(ctx, chat.ID, "outsider", true, "audio"); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("expected ErrForbidden for outsider, got %v", err)
+	}
+	if err := svc.Typing(ctx, chat.ID, "outsider"); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("expected ErrForbidden for outsider typing, got %v", err)
+	}
+	if len(hub.events) != 2 {
+		t.Fatalf("rejected calls must not broadcast, events=%d", len(hub.events))
+	}
 }
 
 func TestMessageService_DisappearingMessages(t *testing.T) {
