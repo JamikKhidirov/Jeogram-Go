@@ -134,7 +134,7 @@ func (s *NotificationService) HandleMessageCreated(ctx context.Context, ev event
 }
 
 // RegisterDevice stores (or updates) a push token for a user.
-func (s *NotificationService) RegisterDevice(ctx context.Context, userID string, platform domain.Platform, token string, meta domain.DeviceMeta) {
+func (s *NotificationService) RegisterDevice(ctx context.Context, userID string, platform domain.Platform, token string, meta domain.DeviceMeta) error {
 	d := &domain.DeviceToken{
 		UserID:      userID,
 		Platform:    platform,
@@ -151,7 +151,9 @@ func (s *NotificationService) RegisterDevice(ctx context.Context, userID string,
 	}
 	if err := s.devices.Upsert(ctx, d); err != nil {
 		log.Error().Err(err).Msg("could not register device")
+		return err
 	}
+	return nil
 }
 
 // List returns a user's in-app notifications.

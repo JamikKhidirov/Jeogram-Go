@@ -25,6 +25,7 @@ func NewTestDB(t *testing.T) *gorm.DB {
 	}
 	if err := db.AutoMigrate(
 		&authdomain.User{},
+		&authdomain.VerificationCode{},
 		&userdomain.UserSettings{},
 		&userdomain.BlockedUser{},
 		&contactdomain.Contact{},

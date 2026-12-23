@@ -6,6 +6,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jeogram/messenger/internal/modules/media/domain"
+	"github.com/jeogram/messenger/internal/pkg/ids"
 	"gorm.io/gorm"
 )
 
@@ -30,6 +31,9 @@ func (r *MediaRepository) Create(ctx context.Context, m *domain.MediaRecord) err
 
 // Get returns a media record by id.
 func (r *MediaRepository) Get(ctx context.Context, id string) (*domain.MediaRecord, error) {
+	if !ids.Valid(id) {
+		return nil, ErrMediaNotFound
+	}
 	var m domain.MediaRecord
 	if err := r.db.WithContext(ctx).Where("id = ?", id).First(&m).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {

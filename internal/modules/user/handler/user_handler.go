@@ -137,6 +137,14 @@ func (h *UserHandler) UpdateProfile(w http.ResponseWriter, r *http.Request) {
 			response.WriteError(w, http.StatusNotFound, "not_found", "user not found")
 			return
 		}
+		if errors.Is(err, authrepo.ErrDuplicateUsername) {
+			response.WriteError(w, http.StatusConflict, "conflict", "username already in use")
+			return
+		}
+		if errors.Is(err, authrepo.ErrDuplicateEmail) {
+			response.WriteError(w, http.StatusConflict, "conflict", "email already in use")
+			return
+		}
 		response.WriteError(w, http.StatusBadRequest, "bad_request", err.Error())
 		return
 	}

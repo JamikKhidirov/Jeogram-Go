@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/jeogram/messenger/internal/modules/user/domain"
+	"github.com/jeogram/messenger/internal/pkg/ids"
 	"gorm.io/gorm"
 )
 
@@ -19,9 +20,12 @@ func NewSettingsRepository(db *gorm.DB) *SettingsRepository {
 }
 
 func (r *SettingsRepository) Get(ctx context.Context, userID string) (*domain.UserSettings, error) {
+	if !ids.Valid(userID) {
+		return &domain.UserSettings{UserID: userID, Theme: "system", Language: "en", NotificationsEnabled: true, OnlineVisible: true}, nil
+	}
 	var s domain.UserSettings
 	err := r.db.WithContext(ctx).Where("user_id = ?", userID).First(&s).Error
-	if err == gorm.ErrRecordNotFound {
+	if errors.Is(err, gorm.ErrRecordNotFound) {
 		s = domain.UserSettings{UserID: userID, Theme: "system", Language: "en", NotificationsEnabled: true, OnlineVisible: true}
 		return &s, nil
 	}

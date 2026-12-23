@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -304,7 +305,14 @@ func (h *AdminHandler) SearchUsers(w http.ResponseWriter, r *http.Request) {
 //	@Security	BearerAuth
 func (h *AdminHandler) CreateUser(w http.ResponseWriter, r *http.Request) {
 	var req createUserRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Email == "" || req.Username == "" || req.Password == "" {
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		response.WriteError(w, http.StatusBadRequest, "bad_request", "invalid json body")
+		return
+	}
+	req.Email = strings.ToLower(strings.TrimSpace(req.Email))
+	req.Username = strings.TrimSpace(req.Username)
+	req.Phone = strings.TrimSpace(req.Phone)
+	if req.Email == "" || req.Username == "" || req.Password == "" {
 		response.WriteError(w, http.StatusBadRequest, "bad_request", "email, username and password required")
 		return
 	}
@@ -333,12 +341,17 @@ func (h *AdminHandler) CreateUser(w http.ResponseWriter, r *http.Request) {
 	u.ID = uuid.NewString()
 	var dup int64
 	h.db.WithContext(r.Context()).Model(&authdomain.User{}).
-		Where("email = ? OR username = ?", req.Email, req.Username).Count(&dup)
+		Where("LOWER(email) = ? OR username = ?", req.Email, req.Username).Count(&dup)
 	if dup > 0 {
 		response.WriteError(w, http.StatusConflict, "conflict", "email or username already in use")
 		return
 	}
 	if err := h.db.WithContext(r.Context()).Create(&u).Error; err != nil {
+		msg := strings.ToLower(err.Error())
+		if strings.Contains(msg, "duplicate key") || strings.Contains(msg, "unique constraint") {
+			response.WriteError(w, http.StatusConflict, "conflict", "email or username already in use")
+			return
+		}
 		response.WriteError(w, http.StatusInternalServerError, "internal_error", err.Error())
 		return
 	}

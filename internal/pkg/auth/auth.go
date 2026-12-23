@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/google/uuid"
 	"github.com/jeogram/messenger/internal/config"
 	"golang.org/x/crypto/bcrypt"
 )
@@ -44,6 +45,7 @@ func (j *JWT) GeneratePair(userID, email string) (TokenPair, error) {
 		UserID: userID,
 		Email:  email,
 		RegisteredClaims: jwt.RegisteredClaims{
+			ID:        uuid.NewString(),
 			Issuer:    j.cfg.Issuer,
 			IssuedAt:  jwt.NewNumericDate(now),
 			ExpiresAt: jwt.NewNumericDate(now.Add(j.cfg.AccessTTL)),
@@ -59,6 +61,7 @@ func (j *JWT) GeneratePair(userID, email string) (TokenPair, error) {
 		UserID: userID,
 		Email:  email,
 		RegisteredClaims: jwt.RegisteredClaims{
+			ID:        uuid.NewString(),
 			Issuer:    j.cfg.Issuer,
 			IssuedAt:  jwt.NewNumericDate(now),
 			ExpiresAt: jwt.NewNumericDate(now.Add(j.cfg.RefreshTTL)),
@@ -107,6 +110,7 @@ func (j *JWT) GenerateBotToken(userID, email string, version int, ttl time.Durat
 		Scope:        "bot",
 		TokenVersion: version,
 		RegisteredClaims: jwt.RegisteredClaims{
+			ID:        uuid.NewString(),
 			Issuer:    j.cfg.Issuer,
 			IssuedAt:  jwt.NewNumericDate(now),
 			ExpiresAt: jwt.NewNumericDate(now.Add(ttl)),
@@ -137,6 +141,7 @@ func (j *JWT) Generate2FA(userID, email string) (string, error) {
 		Email:  email,
 		Scope:  "2fa",
 		RegisteredClaims: jwt.RegisteredClaims{
+			ID:        uuid.NewString(),
 			Issuer:    j.cfg.Issuer,
 			IssuedAt:  jwt.NewNumericDate(now),
 			ExpiresAt: jwt.NewNumericDate(now.Add(5 * time.Minute)),

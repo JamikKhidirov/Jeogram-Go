@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jeogram/messenger/internal/modules/chat/domain"
+	"github.com/jeogram/messenger/internal/pkg/ids"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -67,6 +68,9 @@ func (r *ChatRepository) FindPrivateChat(ctx context.Context, userA, userB strin
 }
 
 func (r *ChatRepository) Get(ctx context.Context, chatID string) (*domain.Chat, error) {
+	if !ids.Valid(chatID) {
+		return nil, ErrChatNotFound
+	}
 	var chat domain.Chat
 	err := r.db.WithContext(ctx).Where("id = ?", chatID).First(&chat).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {

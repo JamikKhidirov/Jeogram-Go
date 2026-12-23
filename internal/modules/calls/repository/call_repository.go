@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jeogram/messenger/internal/modules/calls/domain"
+	"github.com/jeogram/messenger/internal/pkg/ids"
 	"gorm.io/gorm"
 )
 
@@ -53,6 +54,9 @@ func (r *CallRepository) Finish(ctx context.Context, id string, status domain.Ca
 
 // Get returns a single call record.
 func (r *CallRepository) Get(ctx context.Context, id string) (*domain.Call, error) {
+	if !ids.Valid(id) {
+		return nil, ErrCallNotFound
+	}
 	var c domain.Call
 	if err := r.db.WithContext(ctx).Where("id = ?", id).First(&c).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {

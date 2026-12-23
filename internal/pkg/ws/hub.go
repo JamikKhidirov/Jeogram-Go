@@ -26,8 +26,30 @@ type Outbound struct {
 // Client is a single websocket connection for a user.
 type Client struct {
 	UserID string
+	connMu sync.Mutex
 	conn   *websocket.Conn
+	closed bool
 	send   chan []byte
+}
+
+func (c *Client) setConn(conn *websocket.Conn) bool {
+	c.connMu.Lock()
+	defer c.connMu.Unlock()
+	if c.closed {
+		return false
+	}
+	c.conn = conn
+	return true
+}
+
+func (c *Client) closeConn() {
+	c.connMu.Lock()
+	c.closed = true
+	conn := c.conn
+	c.connMu.Unlock()
+	if conn != nil {
+		_ = conn.Close()
+	}
 }
 
 // Hub fans out real-time events to connected users. It is the delivery layer
@@ -36,7 +58,6 @@ type Hub struct {
 	mu         sync.RWMutex
 	clients    map[string][]*Client
 	statuses   map[string]string
-	register   chan *Client
 	unregister chan *Client
 	broadcast  chan broadcastMsg
 	onPresence func(userID string, online bool)
@@ -52,7 +73,6 @@ func NewHub() *Hub {
 	return &Hub{
 		clients:    make(map[string][]*Client),
 		statuses:   make(map[string]string),
-		register:   make(chan *Client),
 		unregister: make(chan *Client),
 		broadcast:  make(chan broadcastMsg, 256),
 	}
@@ -62,32 +82,8 @@ func NewHub() *Hub {
 func (h *Hub) Run() {
 	for {
 		select {
-		case c := <-h.register:
-			h.mu.Lock()
-			first := len(h.clients[c.UserID]) == 0
-			h.clients[c.UserID] = append(h.clients[c.UserID], c)
-			h.mu.Unlock()
-			log.Debug().Str("user", c.UserID).Msg("ws client registered")
-			if first {
-				h.notifyPresence(c.UserID, true)
-			}
 		case c := <-h.unregister:
-			h.mu.Lock()
-			cls := h.clients[c.UserID]
-			for i, cl := range cls {
-				if cl == c {
-					h.clients[c.UserID] = append(cls[:i], cls[i+1:]...)
-					break
-				}
-			}
-			last := len(h.clients[c.UserID]) == 0
-			if last {
-				delete(h.clients, c.UserID)
-			}
-			h.mu.Unlock()
-			if last {
-				h.notifyPresence(c.UserID, false)
-			}
+			h.removeClient(c)
 		case msg := <-h.broadcast:
 			h.mu.RLock()
 			targets := map[string][]*Client{}
@@ -102,7 +98,10 @@ func (h *Hub) Run() {
 					select {
 					case cl.send <- msg.Data:
 					default:
-						close(cl.send)
+						// Slow consumer: closing the connection makes readPump
+						// unregister the client; never close send while other
+						// broadcasts may still reference this client.
+						cl.closeConn()
 					}
 				}
 			}
@@ -212,52 +211,89 @@ func (h *Hub) Handler() http.HandlerFunc {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
+		client := &Client{UserID: userID, send: make(chan []byte, 64)}
+		// Register before the HTTP upgrade completes: the client's Dial only
+		// returns after the 101 response, so any event emitted immediately
+		// after connecting is queued instead of racing with registration.
+		h.mu.Lock()
+		first := len(h.clients[userID]) == 0
+		h.clients[userID] = append(h.clients[userID], client)
+		h.mu.Unlock()
+		if first {
+			h.notifyPresence(userID, true)
+		}
 		conn, err := upgrader.Upgrade(w, r, nil)
 		if err != nil {
 			log.Error().Err(err).Msg("ws upgrade failed")
+			h.removeClient(client)
 			return
 		}
-		client := &Client{UserID: userID, conn: conn, send: make(chan []byte, 64)}
-		h.register <- client
-		go client.writePump()
-		go client.readPump(h)
+		if !client.setConn(conn) {
+			_ = conn.Close()
+			h.removeClient(client)
+			return
+		}
+		log.Debug().Str("user", userID).Msg("ws client registered")
+		go client.writePump(conn)
+		go client.readPump(h, conn)
 	}
 }
 
-func (c *Client) writePump() {
+func (h *Hub) removeClient(c *Client) {
+	h.mu.Lock()
+	cls := h.clients[c.UserID]
+	found := false
+	for i, cl := range cls {
+		if cl == c {
+			h.clients[c.UserID] = append(cls[:i], cls[i+1:]...)
+			found = true
+			break
+		}
+	}
+	last := found && len(h.clients[c.UserID]) == 0
+	if last {
+		delete(h.clients, c.UserID)
+	}
+	h.mu.Unlock()
+	if last {
+		h.notifyPresence(c.UserID, false)
+	}
+}
+
+func (c *Client) writePump(conn *websocket.Conn) {
 	ticker := time.NewTicker(30 * time.Second)
 	defer func() {
 		ticker.Stop()
-		_ = c.conn.Close()
+		_ = conn.Close()
 	}()
 	for {
 		select {
 		case msg, ok := <-c.send:
-			_ = c.conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
+			_ = conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
 			if !ok {
-				_ = c.conn.WriteMessage(websocket.CloseMessage, []byte{})
+				_ = conn.WriteMessage(websocket.CloseMessage, []byte{})
 				return
 			}
-			if err := c.conn.WriteMessage(websocket.TextMessage, msg); err != nil {
+			if err := conn.WriteMessage(websocket.TextMessage, msg); err != nil {
 				return
 			}
 		case <-ticker.C:
-			_ = c.conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
-			if err := c.conn.WriteMessage(websocket.PingMessage, nil); err != nil {
+			_ = conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
+			if err := conn.WriteMessage(websocket.PingMessage, nil); err != nil {
 				return
 			}
 		}
 	}
 }
 
-func (c *Client) readPump(h *Hub) {
+func (c *Client) readPump(h *Hub, conn *websocket.Conn) {
 	defer func() {
 		h.unregister <- c
-		_ = c.conn.Close()
+		_ = conn.Close()
 	}()
-	c.conn.SetReadLimit(1 << 20)
+	conn.SetReadLimit(1 << 20)
 	for {
-		if _, _, err := c.conn.ReadMessage(); err != nil {
+		if _, _, err := conn.ReadMessage(); err != nil {
 			break
 		}
 	}

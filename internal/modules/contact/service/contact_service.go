@@ -54,12 +54,8 @@ func (s *ContactService) Accept(ctx context.Context, owner, requester string) er
 	if owner == requester {
 		return errors.New("cannot accept your own request")
 	}
-	c, err := s.contacts.Get(ctx, requester, owner)
-	if err != nil {
+	if _, err := s.contacts.Get(ctx, requester, owner); err != nil {
 		return err
-	}
-	if c.Status == domain.ContactAccepted {
-		return nil
 	}
 	return s.contacts.Accept(ctx, requester, owner)
 }

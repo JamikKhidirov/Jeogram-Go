@@ -10,6 +10,27 @@ import (
 	"github.com/go-chi/chi/v5"
 )
 
+func TestContentDispositionSanitizesFilename(t *testing.T) {
+	got := contentDisposition("attachment", "evil\r\nX-Injected: 1\".png")
+	if containsAny(got, "\r", "\n") {
+		t.Fatalf("Content-Disposition contains control characters: %q", got)
+	}
+	if len(got) < len("attachment;") || got[:len("attachment;")] != "attachment;" {
+		t.Fatalf("unexpected Content-Disposition: %q", got)
+	}
+}
+
+func containsAny(s string, subs ...string) bool {
+	for _, sub := range subs {
+		for i := 0; i+len(sub) <= len(s); i++ {
+			if s[i:i+len(sub)] == sub {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func TestServeRecording(t *testing.T) {
 	dir := t.TempDir()
 	content := []byte("0123456789abcdef")

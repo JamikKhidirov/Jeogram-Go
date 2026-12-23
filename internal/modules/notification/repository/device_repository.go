@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"errors"
 
 	"github.com/jeogram/messenger/internal/modules/notification/domain"
 	"gorm.io/gorm"
@@ -19,7 +20,7 @@ func NewDeviceRepository(db *gorm.DB) *DeviceRepository {
 func (r *DeviceRepository) Upsert(ctx context.Context, d *domain.DeviceToken) error {
 	var existing domain.DeviceToken
 	err := r.db.WithContext(ctx).Where("user_id = ? AND platform = ?", d.UserID, d.Platform).First(&existing).Error
-	if err == gorm.ErrRecordNotFound {
+	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return r.db.WithContext(ctx).Create(d).Error
 	}
 	if err != nil {

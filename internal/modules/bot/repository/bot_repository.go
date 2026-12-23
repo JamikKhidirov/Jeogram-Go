@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jeogram/messenger/internal/modules/bot/domain"
+	"github.com/jeogram/messenger/internal/pkg/ids"
 	"gorm.io/gorm"
 )
 
@@ -36,6 +37,9 @@ func (r *BotRepository) Create(ctx context.Context, b *domain.Bot) error {
 }
 
 func (r *BotRepository) Get(ctx context.Context, id string) (*domain.Bot, error) {
+	if !ids.Valid(id) {
+		return nil, ErrBotNotFound
+	}
 	var b domain.Bot
 	if err := r.db.WithContext(ctx).Where("id = ?", id).First(&b).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {

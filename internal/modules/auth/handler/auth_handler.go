@@ -68,6 +68,9 @@ func (h *AuthHandler) Register(w http.ResponseWriter, r *http.Request) {
 		response.WriteError(w, http.StatusBadRequest, "bad_request", "invalid json body")
 		return
 	}
+	req.Email = strings.ToLower(strings.TrimSpace(req.Email))
+	req.Username = strings.TrimSpace(req.Username)
+	req.Phone = strings.TrimSpace(req.Phone)
 	if errs := validator.ValidateStruct(&req); len(errs) > 0 {
 		response.WriteError(w, http.StatusUnprocessableEntity, "validation_error", firstErr(errs))
 		return
@@ -94,6 +97,7 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 		response.WriteError(w, http.StatusBadRequest, "bad_request", "invalid json body")
 		return
 	}
+	req.Email = strings.ToLower(strings.TrimSpace(req.Email))
 	if errs := validator.ValidateStruct(&req); len(errs) > 0 {
 		response.WriteError(w, http.StatusUnprocessableEntity, "validation_error", firstErr(errs))
 		return
@@ -362,7 +366,12 @@ type forgotPasswordRequest struct {
 // @Router /auth/forgot-password [post]
 func (h *AuthHandler) ForgotPassword(w http.ResponseWriter, r *http.Request) {
 	var req forgotPasswordRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Email == "" {
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		response.WriteError(w, http.StatusBadRequest, "bad_request", "invalid json body")
+		return
+	}
+	req.Email = strings.ToLower(strings.TrimSpace(req.Email))
+	if req.Email == "" {
 		response.WriteError(w, http.StatusBadRequest, "bad_request", "email required")
 		return
 	}
@@ -387,7 +396,13 @@ type resetPasswordRequest struct {
 // @Router /auth/reset-password [post]
 func (h *AuthHandler) ResetPassword(w http.ResponseWriter, r *http.Request) {
 	var req resetPasswordRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Email == "" || req.Code == "" || req.Password == "" {
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		response.WriteError(w, http.StatusBadRequest, "bad_request", "invalid json body")
+		return
+	}
+	req.Email = strings.ToLower(strings.TrimSpace(req.Email))
+	req.Code = strings.TrimSpace(req.Code)
+	if req.Email == "" || req.Code == "" || req.Password == "" {
 		response.WriteError(w, http.StatusBadRequest, "bad_request", "email, code and password required")
 		return
 	}
@@ -443,7 +458,12 @@ type changeEmailRequest struct {
 func (h *AuthHandler) RequestEmailChange(w http.ResponseWriter, r *http.Request) {
 	userID := middleware.UserID(r)
 	var req changeEmailRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.NewEmail == "" {
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		response.WriteError(w, http.StatusBadRequest, "bad_request", "invalid json body")
+		return
+	}
+	req.NewEmail = strings.ToLower(strings.TrimSpace(req.NewEmail))
+	if req.NewEmail == "" {
 		response.WriteError(w, http.StatusBadRequest, "bad_request", "new_email required")
 		return
 	}
@@ -466,7 +486,13 @@ func (h *AuthHandler) RequestEmailChange(w http.ResponseWriter, r *http.Request)
 func (h *AuthHandler) ChangeEmail(w http.ResponseWriter, r *http.Request) {
 	userID := middleware.UserID(r)
 	var req changeEmailRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.NewEmail == "" || req.Code == "" {
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		response.WriteError(w, http.StatusBadRequest, "bad_request", "invalid json body")
+		return
+	}
+	req.NewEmail = strings.ToLower(strings.TrimSpace(req.NewEmail))
+	req.Code = strings.TrimSpace(req.Code)
+	if req.NewEmail == "" || req.Code == "" {
 		response.WriteError(w, http.StatusBadRequest, "bad_request", "new_email and code required")
 		return
 	}

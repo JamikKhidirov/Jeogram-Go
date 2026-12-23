@@ -127,18 +127,34 @@ func generateToken() string {
 	return hex.EncodeToString(b)
 }
 
+func normalizeEmail(email string) string {
+	return strings.ToLower(strings.TrimSpace(email))
+}
+
 // Register creates a new account, then sends an email verification code.
 func (s *AuthService) Register(ctx context.Context, req domain.RegisterRequest) (*domain.AuthResult, error) {
+	email := normalizeEmail(req.Email)
+	username := strings.TrimSpace(req.Username)
+	if _, err := s.repo.GetByEmail(ctx, email); err == nil {
+		return nil, repository.ErrDuplicateEmail
+	} else if !errors.Is(err, repository.ErrUserNotFound) {
+		return nil, err
+	}
+	if _, err := s.repo.GetByUsername(ctx, username); err == nil {
+		return nil, repository.ErrDuplicateUsername
+	} else if !errors.Is(err, repository.ErrUserNotFound) {
+		return nil, err
+	}
 	hash, err := auth.HashPassword(req.Password)
 	if err != nil {
 		return nil, err
 	}
 	u := &domain.User{
-		Email:        req.Email,
-		Username:     req.Username,
-		Phone:        req.Phone,
+		Email:        email,
+		Username:     username,
+		Phone:        strings.TrimSpace(req.Phone),
 		PasswordHash: hash,
-		DisplayName:  req.Username,
+		DisplayName:  username,
 		Status:       domain.StatusActive,
 		Role:         domain.RoleUser,
 	}
@@ -160,7 +176,7 @@ func (s *AuthService) Register(ctx context.Context, req domain.RegisterRequest) 
 // Если у пользователя включён 2FA, вместо токенов возвращается TwoFactorChallenge
 // (two_factor_token), который нужно подтвердить через /auth/2fa/verify.
 func (s *AuthService) Login(ctx context.Context, req domain.LoginRequest) (*domain.AuthResult, *domain.TwoFactorChallenge, error) {
-	u, err := s.repo.GetByEmail(ctx, req.Email)
+	u, err := s.repo.GetByEmail(ctx, normalizeEmail(req.Email))
 	if err != nil {
 		if errors.Is(err, repository.ErrUserNotFound) {
 			return nil, nil, ErrInvalidCredentials
@@ -197,8 +213,9 @@ func (s *AuthService) sendVerification(ctx context.Context, u *domain.User, purp
 	if purpose == domain.PurposeEmailVerify {
 		token = generateToken()
 	}
+	uid := u.ID
 	vc := &domain.VerificationCode{
-		UserID:    u.ID,
+		UserID:    &uid,
 		Target:    u.Email,
 		Purpose:   purpose,
 		Code:      code,
@@ -235,7 +252,10 @@ func (s *AuthService) VerifyEmailByToken(ctx context.Context, token string) (*do
 	if err != nil {
 		return nil, errors.New("invalid or expired link")
 	}
-	u, err := s.repo.GetByID(ctx, vc.UserID)
+	if vc.UserID == nil || *vc.UserID == "" {
+		return nil, errors.New("invalid or expired link")
+	}
+	u, err := s.repo.GetByID(ctx, *vc.UserID)
 	if err != nil {
 		return nil, err
 	}
@@ -266,17 +286,24 @@ func (s *AuthService) ResendVerification(ctx context.Context, userID string) err
 // Если у пользователя с таким телефоном есть email — код уходит на email,
 // иначе (dev-режим) код пишется в лог сервера.
 func (s *AuthService) RequestPhoneOTP(ctx context.Context, phone string) error {
+	phone = strings.TrimSpace(phone)
 	if phone == "" {
 		return errors.New("phone required")
 	}
 	u, err := s.repo.GetByPhone(ctx, phone)
+	if err != nil && !errors.Is(err, repository.ErrUserNotFound) {
+		return err
+	}
+	if errors.Is(err, repository.ErrUserNotFound) {
+		u = nil
+	}
 	target := phone
-	if err == nil && u.Email != "" {
+	if u != nil && u.Email != "" {
 		target = u.Email
 	}
 	code := generateCode(s.authCfg.OTPLength)
 	vc := &domain.VerificationCode{
-		UserID:    uidOrEmpty(u),
+		UserID:    optionalUserID(u),
 		Target:    target,
 		Purpose:   domain.PurposePhoneOTP,
 		Code:      code,
@@ -285,8 +312,12 @@ func (s *AuthService) RequestPhoneOTP(ctx context.Context, phone string) error {
 	if err := s.vrfRepo.Create(ctx, vc); err != nil {
 		return err
 	}
-	if err := s.sendCodeEmail(ctx, uidOrEmpty(u), target, code, domain.PurposePhoneOTP, ""); err != nil {
-		return err
+	// Deliver the code to the user's email when we have one. For unknown
+	// phone numbers we keep the endpoint enumeration-safe and skip email.
+	if strings.Contains(target, "@") {
+		if err := s.sendCodeEmail(ctx, uidOrEmpty(u), target, code, domain.PurposePhoneOTP, ""); err != nil {
+			return err
+		}
 	}
 	s.notifyCodeSent(uidOrEmpty(u), target, string(domain.PurposePhoneOTP))
 	return nil
@@ -294,6 +325,7 @@ func (s *AuthService) RequestPhoneOTP(ctx context.Context, phone string) error {
 
 // LoginPhone выполняет вход по номеру телефона и OTP-коду.
 func (s *AuthService) LoginPhone(ctx context.Context, phone, code string) (*domain.AuthResult, error) {
+	phone = strings.TrimSpace(phone)
 	u, err := s.repo.GetByPhone(ctx, phone)
 	if err != nil {
 		return nil, ErrInvalidCredentials
@@ -317,6 +349,14 @@ func uidOrEmpty(u *domain.User) string {
 		return ""
 	}
 	return u.ID
+}
+
+func optionalUserID(u *domain.User) *string {
+	if u == nil || u.ID == "" {
+		return nil
+	}
+	id := u.ID
+	return &id
 }
 
 // --- Административные действия с пользователями ---
@@ -358,13 +398,14 @@ func (s *AuthService) SearchUsers(ctx context.Context, query string, limit int) 
 // ForgotPassword инициирует сброс пароля: отправляет код на email.
 // Для защиты от перебора возвращает nil даже если email не существует.
 func (s *AuthService) ForgotPassword(ctx context.Context, email string) error {
-	u, err := s.repo.GetByEmail(ctx, email)
+	u, err := s.repo.GetByEmail(ctx, normalizeEmail(email))
 	if err != nil {
 		return nil
 	}
 	code := generateCode(s.authCfg.OTPLength)
+	uid := u.ID
 	vc := &domain.VerificationCode{
-		UserID:    u.ID,
+		UserID:    &uid,
 		Target:    u.Email,
 		Purpose:   domain.PurposePasswordReset,
 		Code:      code,
@@ -382,7 +423,7 @@ func (s *AuthService) ResetPassword(ctx context.Context, email, code, newPasswor
 	if len(newPassword) < 8 {
 		return errors.New("password must be at least 8 characters")
 	}
-	u, err := s.repo.GetByEmail(ctx, email)
+	u, err := s.repo.GetByEmail(ctx, normalizeEmail(email))
 	if err != nil {
 		return err
 	}
@@ -489,6 +530,7 @@ func (s *AuthService) ChangePassword(ctx context.Context, userID, oldPassword, n
 // RequestEmailChange отправляет код подтверждения на новый email
 // (и уведомление о смене — на текущий).
 func (s *AuthService) RequestEmailChange(ctx context.Context, userID, newEmail string) error {
+	newEmail = normalizeEmail(newEmail)
 	if newEmail == "" {
 		return errors.New("new email required")
 	}
@@ -496,12 +538,18 @@ func (s *AuthService) RequestEmailChange(ctx context.Context, userID, newEmail s
 	if err != nil {
 		return err
 	}
-	if u.Email == newEmail {
+	if normalizeEmail(u.Email) == newEmail {
 		return errors.New("new email must differ from current")
 	}
+	if _, err := s.repo.GetByEmail(ctx, newEmail); err == nil {
+		return repository.ErrDuplicateEmail
+	} else if !errors.Is(err, repository.ErrUserNotFound) {
+		return err
+	}
 	code := generateCode(s.authCfg.OTPLength)
+	uid := userID
 	vc := &domain.VerificationCode{
-		UserID:    userID,
+		UserID:    &uid,
 		Target:    newEmail,
 		Purpose:   domain.PurposeEmailChange,
 		Code:      code,
@@ -523,9 +571,17 @@ func (s *AuthService) RequestEmailChange(ctx context.Context, userID, newEmail s
 
 // ChangeEmail подтверждает смену email кодом, отправленным на новый адрес.
 func (s *AuthService) ChangeEmail(ctx context.Context, userID, newEmail, code string) error {
+	newEmail = normalizeEmail(newEmail)
 	u, err := s.repo.GetByID(ctx, userID)
 	if err != nil {
 		return err
+	}
+	if normalizeEmail(u.Email) != newEmail {
+		if _, err := s.repo.GetByEmail(ctx, newEmail); err == nil {
+			return repository.ErrDuplicateEmail
+		} else if !errors.Is(err, repository.ErrUserNotFound) {
+			return err
+		}
 	}
 	vc, err := s.vrfRepo.FindValid(ctx, newEmail, domain.PurposeEmailChange, code)
 	if err != nil {
@@ -554,8 +610,9 @@ func (s *AuthService) RequestPhoneChange(ctx context.Context, userID, newPhone s
 		target = u.Email
 	}
 	code := generateCode(s.authCfg.OTPLength)
+	uid := userID
 	vc := &domain.VerificationCode{
-		UserID:    userID,
+		UserID:    &uid,
 		Target:    target,
 		Purpose:   domain.PurposePhoneChange,
 		Code:      code,

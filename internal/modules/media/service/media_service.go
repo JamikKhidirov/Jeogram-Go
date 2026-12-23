@@ -47,13 +47,20 @@ func (s *MediaService) StorageKind() string {
 // Save validates, processes and persists an uploaded file, returning metadata (with id).
 func (s *MediaService) Save(ctx context.Context, ownerID string, mediaType domain.MediaType, contentType, filename string, data []byte) (*domain.MediaRecord, error) {
 	contentType = strings.ToLower(strings.TrimSpace(strings.Split(contentType, ";")[0]))
-	if contentType == "" {
-		contentType = http.DetectContentType(data)
+	// Browsers and multipart clients often send application/octet-stream (or
+	// no Content-Type at all) for the form part. Sniff the actual bytes so
+	// valid images/audio/video/documents are not rejected just because the
+	// part header was generic.
+	if contentType == "" || contentType == "application/octet-stream" {
+		detected := strings.ToLower(strings.TrimSpace(strings.Split(http.DetectContentType(data), ";")[0]))
+		if detected != "" && detected != "application/octet-stream" {
+			contentType = detected
+		}
 	}
+	ext := strings.ToLower(filepath.Ext(filename))
 	if !allowed(s.AllowedTypes(mediaType), contentType) {
 		return nil, fmt.Errorf("unsupported content type %q for %s", contentType, mediaType)
 	}
-	ext := strings.ToLower(filepath.Ext(filename))
 	if !allowed(s.AllowedExts(mediaType), ext) {
 		return nil, fmt.Errorf("unsupported extension %q for %s", ext, mediaType)
 	}

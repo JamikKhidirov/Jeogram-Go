@@ -16,7 +16,7 @@ const (
 // VerificationCode — одноразовый код (email/phone) с ограниченным сроком.
 type VerificationCode struct {
 	ID      string              `gorm:"type:uuid;primary_key" json:"id"`
-	UserID  string              `gorm:"type:uuid;index" json:"user_id"`
+	UserID  *string             `gorm:"type:uuid;index" json:"user_id,omitempty"`
 	Target  string              `gorm:"size:255;index" json:"target"`
 	Purpose VerificationPurpose `gorm:"size:32;index" json:"purpose"`
 	Code    string              `gorm:"size:16" json:"-"`

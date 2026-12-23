@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jeogram/messenger/internal/modules/message/domain"
+	"github.com/jeogram/messenger/internal/pkg/ids"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -36,8 +37,11 @@ func (r *MessageRepository) Create(ctx context.Context, m *domain.Message) error
 }
 
 func (r *MessageRepository) Get(ctx context.Context, id string) (*domain.Message, error) {
+	if !ids.Valid(id) {
+		return nil, ErrMessageNotFound
+	}
 	var m domain.Message
-	err := r.db.WithContext(ctx).Where("id = ?", id).First(&m).Error
+	err := r.db.WithContext(ctx).Where("id = ? AND deleted_at IS NULL", id).First(&m).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, ErrMessageNotFound
 	}
@@ -304,6 +308,9 @@ func (r *MessageRepository) CreatePoll(ctx context.Context, p *domain.Poll) erro
 }
 
 func (r *MessageRepository) GetPoll(ctx context.Context, id string) (*domain.Poll, error) {
+	if !ids.Valid(id) {
+		return nil, ErrMessageNotFound
+	}
 	var p domain.Poll
 	if err := r.db.WithContext(ctx).Where("id = ?", id).First(&p).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -453,8 +460,11 @@ func (r *MessageRepository) ListMedia(ctx context.Context, chatID string, limit 
 
 // ReplyPreview возвращает краткий текст сообщения, на которое идёт ответ.
 func (r *MessageRepository) ReplyPreview(ctx context.Context, replyToID string) (string, error) {
+	if !ids.Valid(replyToID) {
+		return "", nil
+	}
 	var m domain.Message
-	err := r.db.WithContext(ctx).Where("id = ?", replyToID).First(&m).Error
+	err := r.db.WithContext(ctx).Where("id = ? AND deleted_at IS NULL", replyToID).First(&m).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return "", nil
 	}
@@ -534,11 +544,14 @@ func (r *MessageRepository) MessagesByIDs(ctx context.Context, ids []string) (ma
 		return out, nil
 	}
 	var msgs []domain.Message
-	if err := r.db.WithContext(ctx).Where("id IN ?", ids).Find(&msgs).Error; err != nil {
+	if err := r.db.WithContext(ctx).Where("id IN ? AND deleted_at IS NULL", ids).Find(&msgs).Error; err != nil {
 		return nil, err
 	}
-	for _, m := range msgs {
-		out[m.ID] = m
+	for i := range msgs {
+		if msgs[i].ExpiresAt != nil && !msgs[i].ExpiresAt.After(time.Now()) {
+			continue
+		}
+		out[msgs[i].ID] = msgs[i]
 	}
 	return out, nil
 }

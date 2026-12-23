@@ -146,7 +146,9 @@ func main() {
 	pass("send message", mid != "", fmt.Sprintf("msg=%s", mid))
 
 	got := false
-	for i := 0; i < 3; i++ {
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		conn.SetReadDeadline(deadline)
 		_, raw, e := conn.ReadMessage()
 		if e != nil {
 			break

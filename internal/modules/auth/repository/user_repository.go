@@ -3,10 +3,12 @@ package repository
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jeogram/messenger/internal/modules/auth/domain"
+	"github.com/jeogram/messenger/internal/pkg/ids"
 	"gorm.io/gorm"
 )
 
@@ -29,11 +31,8 @@ func NewUserRepository(db *gorm.DB) *UserRepository {
 func (r *UserRepository) Create(ctx context.Context, u *domain.User) error {
 	u.ID = uuid.NewString()
 	if err := r.db.WithContext(ctx).Create(u).Error; err != nil {
-		if isUniqueViolation(err) {
-			if contains(err.Error(), "users_email_key") {
-				return ErrDuplicateEmail
-			}
-			return ErrDuplicateUsername
+		if dup := duplicateFieldError(err); dup != nil {
+			return dup
 		}
 		return err
 	}
@@ -42,7 +41,7 @@ func (r *UserRepository) Create(ctx context.Context, u *domain.User) error {
 
 func (r *UserRepository) GetByEmail(ctx context.Context, email string) (*domain.User, error) {
 	var u domain.User
-	err := r.db.WithContext(ctx).Where("email = ?", email).First(&u).Error
+	err := r.db.WithContext(ctx).Where("LOWER(email) = ?", strings.ToLower(strings.TrimSpace(email))).First(&u).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, ErrUserNotFound
 	}
@@ -53,6 +52,9 @@ func (r *UserRepository) GetByEmail(ctx context.Context, email string) (*domain.
 }
 
 func (r *UserRepository) GetByID(ctx context.Context, id string) (*domain.User, error) {
+	if !ids.Valid(id) {
+		return nil, ErrUserNotFound
+	}
 	var u domain.User
 	err := r.db.WithContext(ctx).Where("id = ?", id).First(&u).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -90,7 +92,13 @@ func (r *UserRepository) GetByPhone(ctx context.Context, phone string) (*domain.
 }
 
 func (r *UserRepository) Update(ctx context.Context, u *domain.User) error {
-	return r.db.WithContext(ctx).Save(u).Error
+	if err := r.db.WithContext(ctx).Save(u).Error; err != nil {
+		if dup := duplicateFieldError(err); dup != nil {
+			return dup
+		}
+		return err
+	}
+	return nil
 }
 
 // SetLastSeen persists the last time the user was seen online.
@@ -126,16 +134,33 @@ func (r *UserRepository) Search(ctx context.Context, query string, limit int) ([
 }
 
 func isUniqueViolation(err error) bool {
-	return err != nil && contains(err.Error(), "duplicate key value")
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "duplicate key value") ||
+		strings.Contains(msg, "unique constraint failed") ||
+		strings.Contains(msg, "unique violation") ||
+		strings.Contains(msg, "constraint failed: unique")
+}
+
+// duplicateFieldError maps driver unique-violation errors (PostgreSQL and SQLite)
+// to the corresponding repository sentinel error.
+func duplicateFieldError(err error) error {
+	if !isUniqueViolation(err) {
+		return nil
+	}
+	msg := strings.ToLower(err.Error())
+	switch {
+	case strings.Contains(msg, "email"):
+		return ErrDuplicateEmail
+	case strings.Contains(msg, "username"):
+		return ErrDuplicateUsername
+	default:
+		return ErrDuplicateUsername
+	}
 }
 
 func contains(s, sub string) bool {
-	return len(s) >= len(sub) && (func() bool {
-		for i := 0; i+len(sub) <= len(s); i++ {
-			if s[i:i+len(sub)] == sub {
-				return true
-			}
-		}
-		return false
-	})()
+	return strings.Contains(s, sub)
 }

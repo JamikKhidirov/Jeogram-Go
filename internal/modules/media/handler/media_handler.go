@@ -157,7 +157,7 @@ func (h *MediaHandler) ServeRecording(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "video/mp4")
-	w.Header().Set("Content-Disposition", `inline; filename="`+strings.ReplaceAll(file, `"`, "")+`"`)
+	w.Header().Set("Content-Disposition", contentDisposition("inline", file))
 	w.Header().Set("Cache-Control", "private, max-age=3600")
 	http.ServeContent(w, r, file, info.ModTime(), f)
 }
@@ -208,7 +208,7 @@ func (h *MediaHandler) Download(w http.ResponseWriter, r *http.Request) {
 		response.WriteError(w, http.StatusNotFound, "not_found", "media not found")
 		return
 	}
-	w.Header().Set("Content-Disposition", "attachment; filename=\""+rec.Filename+"\"")
+	w.Header().Set("Content-Disposition", contentDisposition("attachment", rec.Filename))
 	writeMediaBytes(w, data, rec.ContentType)
 }
 
@@ -258,10 +258,24 @@ func contentTypeForKey(key string) string {
 	return "application/octet-stream"
 }
 
+func contentDisposition(kind, filename string) string {
+	filename = strings.TrimSpace(filename)
+	filename = strings.NewReplacer("\r", "", "\n", "", "\x00", "").Replace(filename)
+	if filename == "" {
+		filename = "download"
+	}
+	value := mime.FormatMediaType(kind, map[string]string{"filename": filename})
+	if value == "" {
+		return kind + `; filename="download"`
+	}
+	return value
+}
+
 func writeMediaBytes(w http.ResponseWriter, data []byte, contentType string) {
 	if contentType != "" {
 		w.Header().Set("Content-Type", contentType)
 	}
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
 	w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 	_, _ = w.Write(data)

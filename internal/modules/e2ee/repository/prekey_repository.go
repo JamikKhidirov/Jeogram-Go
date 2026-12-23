@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jeogram/messenger/internal/modules/e2ee/domain"
+	"github.com/jeogram/messenger/internal/pkg/ids"
 	"gorm.io/gorm"
 )
 
@@ -46,21 +47,34 @@ func (r *PreKeyRepository) Upsert(ctx context.Context, userID string, items []do
 }
 
 // ClaimOne returns and marks used a single unused prekey for the user.
+// Ordering is deterministic for a stable handshake order, and the conditional
+// update makes concurrent claims skip keys already taken by another request.
 func (r *PreKeyRepository) ClaimOne(ctx context.Context, userID string) (*domain.PreKey, error) {
-	var pk domain.PreKey
-	err := r.db.WithContext(ctx).
-		Where("user_id = ? AND used = ?", userID, false).
-		Order("created_at ASC").
-		First(&pk).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
+	if !ids.Valid(userID) {
 		return nil, ErrNoPreKey
 	}
-	if err != nil {
-		return nil, err
+	for attempt := 0; attempt < 10; attempt++ {
+		var pk domain.PreKey
+		err := r.db.WithContext(ctx).
+			Where("user_id = ? AND used = ?", userID, false).
+			Order("created_at ASC, key_id ASC, id ASC").
+			First(&pk).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, ErrNoPreKey
+		}
+		if err != nil {
+			return nil, err
+		}
+		res := r.db.WithContext(ctx).Model(&domain.PreKey{}).
+			Where("id = ? AND used = ?", pk.ID, false).
+			Update("used", true)
+		if res.Error != nil {
+			return nil, res.Error
+		}
+		if res.RowsAffected == 1 {
+			pk.Used = true
+			return &pk, nil
+		}
 	}
-	pk.Used = true
-	if err := r.db.WithContext(ctx).Model(&domain.PreKey{}).Where("id = ?", pk.ID).Update("used", true).Error; err != nil {
-		return nil, err
-	}
-	return &pk, nil
+	return nil, ErrNoPreKey
 }

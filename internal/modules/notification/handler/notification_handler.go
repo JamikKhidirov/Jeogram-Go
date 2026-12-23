@@ -73,7 +73,10 @@ func (h *NotificationHandler) RegisterDevice(w http.ResponseWriter, r *http.Requ
 		IP:          clientIP(r),
 		UserAgent:   r.UserAgent(),
 	}
-	h.svc.RegisterDevice(r.Context(), userID, req.Platform, req.Token, meta)
+	if err := h.svc.RegisterDevice(r.Context(), userID, req.Platform, req.Token, meta); err != nil {
+		response.WriteError(w, http.StatusInternalServerError, "internal_error", err.Error())
+		return
+	}
 	response.WriteCreated(w, map[string]string{"status": "registered"})
 }
 
