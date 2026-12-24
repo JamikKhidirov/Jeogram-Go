@@ -127,6 +127,7 @@ func (h *UserHandler) UpdateProfile(w http.ResponseWriter, r *http.Request) {
 		response.WriteError(w, http.StatusBadRequest, "bad_request", "invalid json")
 		return
 	}
+	req.Username = strings.TrimSpace(req.Username)
 	if errs := validator.ValidateStruct(&req); len(errs) > 0 {
 		response.WriteError(w, http.StatusUnprocessableEntity, "validation_error", firstErr(errs))
 		return
@@ -138,11 +139,11 @@ func (h *UserHandler) UpdateProfile(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if errors.Is(err, authrepo.ErrDuplicateUsername) {
-			response.WriteError(w, http.StatusConflict, "conflict", "username already in use")
+			response.WriteErrorField(w, http.StatusConflict, "conflict", "username already in use", "username")
 			return
 		}
 		if errors.Is(err, authrepo.ErrDuplicateEmail) {
-			response.WriteError(w, http.StatusConflict, "conflict", "email already in use")
+			response.WriteErrorField(w, http.StatusConflict, "conflict", "email already in use", "email")
 			return
 		}
 		response.WriteError(w, http.StatusBadRequest, "bad_request", err.Error())

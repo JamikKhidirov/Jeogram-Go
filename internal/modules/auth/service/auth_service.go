@@ -135,15 +135,23 @@ func normalizeEmail(email string) string {
 func (s *AuthService) Register(ctx context.Context, req domain.RegisterRequest) (*domain.AuthResult, error) {
 	email := normalizeEmail(req.Email)
 	username := strings.TrimSpace(req.Username)
-	if _, err := s.repo.GetByEmail(ctx, email); err == nil {
-		return nil, repository.ErrDuplicateEmail
-	} else if !errors.Is(err, repository.ErrUserNotFound) {
-		return nil, err
+	_, emailErr := s.repo.GetByEmail(ctx, email)
+	emailTaken := emailErr == nil
+	if emailErr != nil && !errors.Is(emailErr, repository.ErrUserNotFound) {
+		return nil, emailErr
 	}
-	if _, err := s.repo.GetByUsername(ctx, username); err == nil {
+	_, usernameErr := s.repo.GetByUsername(ctx, username)
+	usernameTaken := usernameErr == nil
+	if usernameErr != nil && !errors.Is(usernameErr, repository.ErrUserNotFound) {
+		return nil, usernameErr
+	}
+	switch {
+	case emailTaken && usernameTaken:
+		return nil, repository.ErrDuplicateBoth
+	case emailTaken:
+		return nil, repository.ErrDuplicateEmail
+	case usernameTaken:
 		return nil, repository.ErrDuplicateUsername
-	} else if !errors.Is(err, repository.ErrUserNotFound) {
-		return nil, err
 	}
 	hash, err := auth.HashPassword(req.Password)
 	if err != nil {

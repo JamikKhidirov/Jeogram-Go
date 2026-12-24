@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	authdomain "github.com/jeogram/messenger/internal/modules/auth/domain"
@@ -167,7 +168,18 @@ func (s *UserService) UpdateProfile(ctx context.Context, userID string, req doma
 		fields = append(fields, "avatar_url")
 	}
 	if req.Username != "" {
-		u.Username = req.Username
+		username := strings.TrimSpace(req.Username)
+		if username == "" {
+			return nil, errors.New("username required")
+		}
+		if existing, err := s.users.GetByUsername(ctx, username); err == nil {
+			if existing.ID != u.ID {
+				return nil, authrepo.ErrDuplicateUsername
+			}
+		} else if !errors.Is(err, authrepo.ErrUserNotFound) {
+			return nil, err
+		}
+		u.Username = username
 		fields = append(fields, "username")
 	}
 	if req.Bio != nil {

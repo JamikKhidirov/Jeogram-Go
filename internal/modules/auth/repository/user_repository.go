@@ -19,6 +19,12 @@ var ErrUserNotFound = errors.New("user not found")
 var ErrDuplicateEmail = errors.New("email already in use")
 var ErrDuplicateUsername = errors.New("username already in use")
 
+// ErrDuplicateBoth indicates that both email and username are already taken.
+var ErrDuplicateBoth = errors.New("email and username already in use")
+
+// ErrDuplicate indicates an unspecified uniqueness violation.
+var ErrDuplicate = errors.New("email or username already in use")
+
 // UserRepository persists and loads users.
 type UserRepository struct {
 	db *gorm.DB
@@ -68,7 +74,7 @@ func (r *UserRepository) GetByID(ctx context.Context, id string) (*domain.User, 
 
 func (r *UserRepository) GetByUsername(ctx context.Context, username string) (*domain.User, error) {
 	var u domain.User
-	err := r.db.WithContext(ctx).Where("username = ?", username).First(&u).Error
+	err := r.db.WithContext(ctx).Where("LOWER(username) = ?", strings.ToLower(strings.TrimSpace(username))).First(&u).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, ErrUserNotFound
 	}
@@ -118,7 +124,7 @@ func (r *UserRepository) GetByIDs(ctx context.Context, ids []string) ([]domain.U
 	return users, err
 }
 
-// Delete удаляет аккаунт пользователя по id.
+// Delete удаляет пользователя по id.
 func (r *UserRepository) Delete(ctx context.Context, id string) error {
 	return r.db.WithContext(ctx).Where("id = ?", id).Delete(&domain.User{}).Error
 }
@@ -152,15 +158,13 @@ func duplicateFieldError(err error) error {
 	}
 	msg := strings.ToLower(err.Error())
 	switch {
+	case strings.Contains(msg, "email") && strings.Contains(msg, "username"):
+		return ErrDuplicateBoth
 	case strings.Contains(msg, "email"):
 		return ErrDuplicateEmail
 	case strings.Contains(msg, "username"):
 		return ErrDuplicateUsername
 	default:
-		return ErrDuplicateUsername
+		return ErrDuplicate
 	}
-}
-
-func contains(s, sub string) bool {
-	return strings.Contains(s, sub)
 }

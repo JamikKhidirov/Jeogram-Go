@@ -628,9 +628,13 @@ func handleAuthError(w http.ResponseWriter, err error) {
 	case errors.Is(err, repository.ErrUserNotFound):
 		response.WriteError(w, http.StatusNotFound, "not_found", "user not found")
 	case errors.Is(err, repository.ErrDuplicateEmail):
-		response.WriteError(w, http.StatusConflict, "conflict", "email already in use")
+		response.WriteErrorField(w, http.StatusConflict, "conflict", "email already in use", "email")
 	case errors.Is(err, repository.ErrDuplicateUsername):
-		response.WriteError(w, http.StatusConflict, "conflict", "username already in use")
+		response.WriteErrorField(w, http.StatusConflict, "conflict", "username already in use", "username")
+	case errors.Is(err, repository.ErrDuplicateBoth):
+		response.WriteErrorFields(w, http.StatusConflict, "conflict", "email and username already in use", []string{"email", "username"})
+	case errors.Is(err, repository.ErrDuplicate):
+		response.WriteError(w, http.StatusConflict, "conflict", "email or username already in use")
 	default:
 		response.WriteError(w, http.StatusBadRequest, "bad_request", err.Error())
 	}

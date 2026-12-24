@@ -17,8 +17,10 @@ type APIResponse struct {
 
 // APIError describes a single error returned to the client.
 type APIError struct {
-	Code    string `json:"code"`
-	Message string `json:"message"`
+	Code    string   `json:"code"`
+	Message string   `json:"message"`
+	Field   string   `json:"field,omitempty"`
+	Fields  []string `json:"fields,omitempty"`
 }
 
 // Meta carries pagination / extra information.
@@ -46,6 +48,20 @@ func WriteMeta(w http.ResponseWriter, data interface{}, meta Meta) {
 // WriteError writes a standard error response.
 func WriteError(w http.ResponseWriter, status int, code, message string) {
 	write(w, status, APIResponse{Success: false, Error: &APIError{Code: code, Message: message}})
+}
+
+// WriteErrorField writes an error response that identifies the offending field.
+func WriteErrorField(w http.ResponseWriter, status int, code, message, field string) {
+	write(w, status, APIResponse{Success: false, Error: &APIError{
+		Code: code, Message: message, Field: field,
+	}})
+}
+
+// WriteErrorFields writes an error response that identifies several offending fields.
+func WriteErrorFields(w http.ResponseWriter, status int, code, message string, fields []string) {
+	write(w, status, APIResponse{Success: false, Error: &APIError{
+		Code: code, Message: message, Fields: fields,
+	}})
 }
 
 // WriteCreated writes a 201 response.

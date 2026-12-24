@@ -339,11 +339,26 @@ func (h *AdminHandler) CreateUser(w http.ResponseWriter, r *http.Request) {
 		Role:         role,
 	}
 	u.ID = uuid.NewString()
-	var dup int64
-	h.db.WithContext(r.Context()).Model(&authdomain.User{}).
-		Where("LOWER(email) = ? OR username = ?", req.Email, req.Username).Count(&dup)
-	if dup > 0 {
-		response.WriteError(w, http.StatusConflict, "conflict", "email or username already in use")
+	var emailDup, usernameDup int64
+	if err := h.db.WithContext(r.Context()).Model(&authdomain.User{}).
+		Where("LOWER(email) = ?", req.Email).Count(&emailDup).Error; err != nil {
+		response.WriteError(w, http.StatusInternalServerError, "internal_error", err.Error())
+		return
+	}
+	if err := h.db.WithContext(r.Context()).Model(&authdomain.User{}).
+		Where("LOWER(username) = ?", strings.ToLower(req.Username)).Count(&usernameDup).Error; err != nil {
+		response.WriteError(w, http.StatusInternalServerError, "internal_error", err.Error())
+		return
+	}
+	switch {
+	case emailDup > 0 && usernameDup > 0:
+		response.WriteErrorFields(w, http.StatusConflict, "conflict", "email and username already in use", []string{"email", "username"})
+		return
+	case emailDup > 0:
+		response.WriteErrorField(w, http.StatusConflict, "conflict", "email already in use", "email")
+		return
+	case usernameDup > 0:
+		response.WriteErrorField(w, http.StatusConflict, "conflict", "username already in use", "username")
 		return
 	}
 	if err := h.db.WithContext(r.Context()).Create(&u).Error; err != nil {
